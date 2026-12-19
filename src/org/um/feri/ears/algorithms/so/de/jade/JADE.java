@@ -5,6 +5,7 @@ import org.um.feri.ears.algorithms.AlgorithmInfo;
 import org.um.feri.ears.algorithms.Author;
 import org.um.feri.ears.problems.DoubleProblem;
 import org.um.feri.ears.problems.NumberSolution;
+import org.um.feri.ears.problems.Solution;
 import org.um.feri.ears.problems.StopCriterionException;
 import org.um.feri.ears.problems.Task;
 import org.um.feri.ears.util.Util;
@@ -154,6 +155,7 @@ public class JADE extends NumberAlgorithm {
                 }
 
                 NumberSolution<Double> newSolution = new NumberSolution<>(Util.toDoubleArrayList(tmp));
+                assignTrialParents(newSolution, popX[i], popX[i], popX[r1], inR2, elite.get(pBest));
                 task.eval(newSolution);
 
                 tmpIn = new JADESolution(newSolution, popX[i].CR,
@@ -209,6 +211,17 @@ public class JADE extends NumberAlgorithm {
             s += aDouble * aDouble;
         }
         return s;
+    }
+
+    /**
+     * Hook for logging subclasses; called just before a trial vector is evaluated.
+     * Does nothing in the base algorithm.
+     *
+     * @param trial   the trial vector that is about to be evaluated
+     * @param target  the target vector the trial competes with
+     * @param parents the vectors used to create the trial (as logged in exploration-and-exploitation)
+     */
+    protected void assignTrialParents(NumberSolution<Double> trial, Solution target, Solution... parents) {
     }
 
     @Override

@@ -4,6 +4,7 @@ import org.um.feri.ears.algorithms.AlgorithmInfo;
 import org.um.feri.ears.algorithms.Author;
 import org.um.feri.ears.problems.DoubleProblem;
 import org.um.feri.ears.problems.NumberSolution;
+import org.um.feri.ears.problems.Solution;
 import org.um.feri.ears.problems.StopCriterionException;
 import org.um.feri.ears.problems.Task;
 import org.um.feri.ears.util.Util;
@@ -40,6 +41,17 @@ public class jDElscop extends NumberAlgorithm {
         );
         au = new Author("Matej", "matej.crepinsek@um.si");
     }
+    /**
+     * Hook for logging subclasses; called just before a trial vector is evaluated.
+     * Does nothing in the base algorithm.
+     *
+     * @param trial   the trial vector that is about to be evaluated
+     * @param target  the target vector the trial competes with
+     * @param parents the vectors used to create the trial (as logged in exploration-and-exploitation)
+     */
+    protected void assignTrialParents(NumberSolution<Double> trial, Solution target, Solution... parents) {
+    }
+
     private void initPopulation() throws StopCriterionException {
         popX = new jDElscopSolution[popSize];
         for (int i = 0; i < popSize; i++) {
@@ -173,6 +185,10 @@ public class jDElscop extends NumberAlgorithm {
                 }
 
                 NumberSolution<Double> tmpI = new NumberSolution<>(Util.toDoubleArrayList(tmp));
+                if (strategy == Strategy.STRATEGY_JDE_BEST)
+                    assignTrialParents(tmpI, popX[i], popX[r2], popX[r3]);
+                else
+                    assignTrialParents(tmpI, popX[i], popX[r1], popX[r2], popX[r3]);
                 task.eval(tmpI);
 
                 if (task.problem.isFirstBetter(popX[i], tmpI)) { // old is better
