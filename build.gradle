@@ -91,9 +91,11 @@ sourceSets {
     }
 }
 
-def mdeExperimentPropertiesFile = file('config.properties')
+// MDE experiment settings: config.properties in the project root, or another file given with
+// -PconfigFile=<path> (used by scripts/run_experiments.py to run each experiment with its own config).
+def mdeExperimentPropertiesFile = file(findProperty('configFile') ?: 'config.properties')
 if (!mdeExperimentPropertiesFile.exists()) {
-    throw new GradleException('config.properties is required for MDE experiment tasks')
+    throw new GradleException("${mdeExperimentPropertiesFile} is required for MDE experiment tasks")
 }
 def mdeExperimentProps = new Properties()
 mdeExperimentPropertiesFile.withInputStream { mdeExperimentProps.load(it) }
