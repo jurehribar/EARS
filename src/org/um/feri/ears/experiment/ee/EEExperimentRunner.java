@@ -230,6 +230,6 @@ public final class EEExperimentRunner {
                 ? algorithm.resultLabel(eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, localSearchSteps)
                 : algorithm.filePrefix(limitSetting);
         return prefix + "_" + spec.getName() + "D" + dimension
-                + "R" + run + "P" + populationSize + "F" + maxEvaluations;
+                + "R" + run + "P" + populationSize + "MFE" + maxEvaluations;
     }
 }
