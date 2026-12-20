@@ -59,10 +59,12 @@ public final class EEAnalysisRunner {
             double cr = optionalMdeDoubleParameter(args, offset + 10, EEAlgorithm.DEFAULT_MDE_CR, "CR", algorithm);
             int localSearchStartEvaluations = optionalMdeStartParameter(args, offset + 11,
                     EEAlgorithm.DEFAULT_MDE_LOCAL_SEARCH_START_FE, algorithm);
+            int localSearchSteps = optionalMdeStepsParameter(args, offset + 12,
+                    EEAlgorithm.DEFAULT_MDE_LOCAL_SEARCH_STEPS, algorithm);
             validateMdeParameterPair(args, offset, algorithm);
             MetricAccumulator accumulator = analyzeCombination(algorithm, historyDir, outputDir, spec, dimension,
                     populationSize, maxEvaluations, limitSetting, eliteSize, localSearchFrequency, f, cr,
-                    localSearchStartEvaluations);
+                    localSearchStartEvaluations, localSearchSteps);
             try (BufferedWriter summary = Files.newBufferedWriter(outputDir.resolve("ee-summary.csv"));
                  BufferedWriter ratios = Files.newBufferedWriter(outputDir.resolve("ee-ratios.csv"));
                  BufferedWriter table = Files.newBufferedWriter(outputDir.resolve("ee-table.tex"))) {
@@ -71,11 +73,11 @@ public final class EEAnalysisRunner {
                 writeTableHeader(table);
                 if (accumulator.size() > 0) {
                     writeSummary(summary, algorithm, spec, dimension, populationSize, maxEvaluations, limitSetting,
-                            eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, accumulator);
+                            eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, localSearchSteps, accumulator);
                     writeRatios(ratios, algorithm, spec, dimension, populationSize, maxEvaluations, limitSetting,
-                            eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, accumulator);
+                            eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, localSearchSteps, accumulator);
                     writeTableRow(table, algorithm, spec, dimension, populationSize, maxEvaluations, limitSetting,
-                            eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, accumulator);
+                            eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, localSearchSteps, accumulator);
                 }
                 writeTableFooter(table);
             }
@@ -100,7 +102,7 @@ public final class EEAnalysisRunner {
                                             EEAlgorithm.DEFAULT_MDE_ELITE_SIZE,
                                             EEAlgorithm.DEFAULT_MDE_LOCAL_SEARCH_FREQUENCY,
                                             EEAlgorithm.DEFAULT_MDE_F, EEAlgorithm.DEFAULT_MDE_CR,
-                                            EEAlgorithm.DEFAULT_MDE_LOCAL_SEARCH_START_FE);
+                                            EEAlgorithm.DEFAULT_MDE_LOCAL_SEARCH_START_FE, EEAlgorithm.DEFAULT_MDE_LOCAL_SEARCH_STEPS);
                                 }
                             } else {
                                 analyzeAllProblems(historyDir, outputDir, summary, ratios, table, algorithm, dimension,
@@ -108,7 +110,7 @@ public final class EEAnalysisRunner {
                                         EEAlgorithm.DEFAULT_MDE_ELITE_SIZE,
                                         EEAlgorithm.DEFAULT_MDE_LOCAL_SEARCH_FREQUENCY,
                                         EEAlgorithm.DEFAULT_MDE_F, EEAlgorithm.DEFAULT_MDE_CR,
-                                        EEAlgorithm.DEFAULT_MDE_LOCAL_SEARCH_START_FE);
+                                        EEAlgorithm.DEFAULT_MDE_LOCAL_SEARCH_START_FE, EEAlgorithm.DEFAULT_MDE_LOCAL_SEARCH_STEPS);
                             }
                         }
                     }
@@ -119,11 +121,11 @@ public final class EEAnalysisRunner {
     }
 
     private static void analyzeComparison(String[] args) throws IOException {
-        if (args.length != 15) {
+        if (args.length != 16) {
             throw new IllegalArgumentException(
                     "Usage: --compare <MDE algorithm> <DE algorithm> <historyDir> <outputDir> "
                             + "<problem> <dimension> <population> <evaluations> <limit> "
-                            + "<eliteSize> <localSearchFrequency> <F> <CR> <localSearchStartFE>");
+                            + "<eliteSize> <localSearchFrequency> <F> <CR> <localSearchStartFE> <localSearchSteps>");
         }
 
         EEAlgorithm mdeAlgorithm = EEAlgorithm.fromLabel(args[1]);
@@ -147,14 +149,15 @@ public final class EEAnalysisRunner {
         double f = Double.parseDouble(args[12]);
         double cr = Double.parseDouble(args[13]);
         int localSearchStartEvaluations = Integer.parseInt(args[14]);
+        int localSearchSteps = Integer.parseInt(args[15]);
 
         Files.createDirectories(outputDir);
         MetricAccumulator mdeAccumulator = analyzeCombination(mdeAlgorithm, historyDir, outputDir, spec,
                 dimension, populationSize, maxEvaluations, limitSetting,
-                eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations);
+                eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, localSearchSteps);
         MetricAccumulator deAccumulator = analyzeCombination(deAlgorithm, historyDir, outputDir, spec,
                 dimension, populationSize, maxEvaluations, limitSetting,
-                eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations);
+                eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, localSearchSteps);
 
         try (BufferedWriter summary = Files.newBufferedWriter(outputDir.resolve("ee-summary.csv"));
              BufferedWriter ratios = Files.newBufferedWriter(outputDir.resolve("ee-ratios.csv"));
@@ -164,10 +167,10 @@ public final class EEAnalysisRunner {
             writeTableHeader(table);
             writeAggregateRow(summary, ratios, table, mdeAlgorithm, spec, dimension, populationSize,
                     maxEvaluations, limitSetting, eliteSize, localSearchFrequency, f, cr,
-                    localSearchStartEvaluations, mdeAccumulator);
+                    localSearchStartEvaluations, localSearchSteps, mdeAccumulator);
             writeAggregateRow(summary, ratios, table, deAlgorithm, spec, dimension, populationSize,
                     maxEvaluations, limitSetting, eliteSize, localSearchFrequency, f, cr,
-                    localSearchStartEvaluations, deAccumulator);
+                    localSearchStartEvaluations, localSearchSteps, deAccumulator);
             writeTableFooter(table);
         }
     }
@@ -176,14 +179,14 @@ public final class EEAnalysisRunner {
                                           EEAlgorithm algorithm, EEProblemSpec spec, int dimension,
                                           int populationSize, int maxEvaluations, LimitSetting limitSetting,
                                           int eliteSize, int localSearchFrequency, double f, double cr,
-                                          int localSearchStartEvaluations,
+                                          int localSearchStartEvaluations, int localSearchSteps,
                                           MetricAccumulator accumulator) throws IOException {
         writeSummary(summary, algorithm, spec, dimension, populationSize, maxEvaluations, limitSetting,
-                eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, accumulator);
+                eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, localSearchSteps, accumulator);
         writeRatios(ratios, algorithm, spec, dimension, populationSize, maxEvaluations, limitSetting,
-                eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, accumulator);
+                eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, localSearchSteps, accumulator);
         writeTableRow(table, algorithm, spec, dimension, populationSize, maxEvaluations, limitSetting,
-                eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, accumulator);
+                eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, localSearchSteps, accumulator);
     }
 
     private static EEProblemSpec findProblem(String name) {
@@ -237,6 +240,17 @@ public final class EEAnalysisRunner {
         return Integer.parseInt(args[index]);
     }
 
+    private static int optionalMdeStepsParameter(String[] args, int index, int defaultValue,
+                                                 EEAlgorithm algorithm) {
+        if (args.length <= index) {
+            return defaultValue;
+        }
+        if (!algorithm.isMde()) {
+            throw new IllegalArgumentException("local-search steps are supported only for MDE algorithms");
+        }
+        return Integer.parseInt(args[index]);
+    }
+
     private static void validateMdeParameterPair(String[] args, int offset, EEAlgorithm algorithm) {
         int baseArgumentCount = offset + 7;
         if (algorithm.isMde()
@@ -244,7 +258,7 @@ public final class EEAnalysisRunner {
             throw new IllegalArgumentException(
                     "Provide MDE parameters as complete pairs: elite size/frequency and F/CR");
         }
-        if (args.length > baseArgumentCount + 5) {
+        if (args.length > baseArgumentCount + 6) {
             throw new IllegalArgumentException("Too many analysis arguments");
         }
     }
@@ -253,18 +267,18 @@ public final class EEAnalysisRunner {
                                            EEAlgorithm algorithm, int dimension, int populationSize, int maxEvaluations,
                                            LimitSetting limitSetting, int eliteSize,
                                            int localSearchFrequency, double f, double cr,
-                                           int localSearchStartEvaluations) throws IOException {
+                                           int localSearchStartEvaluations, int localSearchSteps) throws IOException {
         for (EEProblemSpec spec : EEProblemFactory.all()) {
             MetricAccumulator accumulator = analyzeCombination(algorithm, historyDir, outputDir, spec, dimension,
                     populationSize, maxEvaluations, limitSetting, eliteSize, localSearchFrequency, f, cr,
-                    localSearchStartEvaluations);
+                    localSearchStartEvaluations, localSearchSteps);
             if (accumulator.size() > 0) {
                 writeSummary(summary, algorithm, spec, dimension, populationSize, maxEvaluations, limitSetting,
-                        eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, accumulator);
+                        eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, localSearchSteps, accumulator);
                 writeRatios(ratios, algorithm, spec, dimension, populationSize, maxEvaluations, limitSetting,
-                        eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, accumulator);
+                        eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, localSearchSteps, accumulator);
                 writeTableRow(table, algorithm, spec, dimension, populationSize, maxEvaluations, limitSetting,
-                        eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, accumulator);
+                        eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, localSearchSteps, accumulator);
             }
         }
     }
@@ -273,12 +287,12 @@ public final class EEAnalysisRunner {
                                                         int populationSize, int maxEvaluations, LimitSetting limitSetting,
                                                         int eliteSize, int localSearchFrequency,
                                                         double f, double cr,
-                                                        int localSearchStartEvaluations) throws IOException {
+                                                        int localSearchStartEvaluations, int localSearchSteps) throws IOException {
         MetricAccumulator accumulator = new MetricAccumulator();
         for (int run = 0; run < REPETITIONS; run++) {
             Path file = historyDir.resolve(EEExperimentRunner.fileStem(algorithm, spec, dimension, populationSize,
                     maxEvaluations, limitSetting, run, eliteSize, localSearchFrequency, f, cr,
-                    localSearchStartEvaluations) + ".csv");
+                    localSearchStartEvaluations, localSearchSteps) + ".csv");
             if (!Files.exists(file)) {
                 continue;
             }
@@ -292,7 +306,7 @@ public final class EEAnalysisRunner {
         if (accumulator.size() != REPETITIONS) {
             throw new IOException("Expected " + REPETITIONS + " history files for "
                     + EEExperimentRunner.fileStem(algorithm, spec, dimension, populationSize, maxEvaluations,
-                    limitSetting, 0, eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations)
+                    limitSetting, 0, eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, localSearchSteps)
                     + " through run " + (REPETITIONS - 1) + ", but found " + accumulator.size());
         }
         return accumulator;
@@ -360,10 +374,10 @@ public final class EEAnalysisRunner {
     private static void writeSummary(BufferedWriter writer, EEAlgorithm algorithm, EEProblemSpec spec, int dimension, int populationSize,
                                      int maxEvaluations, LimitSetting limitSetting, int eliteSize,
                                      int localSearchFrequency, double f, double cr,
-                                     int localSearchStartEvaluations,
+                                     int localSearchStartEvaluations, int localSearchSteps,
                                      MetricAccumulator accumulator) throws IOException {
         writer.write(String.format(Locale.US, "%s,%s,%d,%d,%d,%s,%d,%.8f,%.8f,%.8f,%.8f,%.12f,%.12f",
-                algorithm.resultLabel(eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations),
+                algorithm.resultLabel(eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, localSearchSteps),
                 spec.getName(), dimension, populationSize,
                 maxEvaluations, limitLabel(algorithm, limitSetting), accumulator.size(),
                 accumulator.mean(EEMetrics::getExplorationRatio), accumulator.stdev(EEMetrics::getExplorationRatio),
@@ -375,10 +389,10 @@ public final class EEAnalysisRunner {
     private static void writeRatios(BufferedWriter writer, EEAlgorithm algorithm, EEProblemSpec spec, int dimension, int populationSize,
                                     int maxEvaluations, LimitSetting limitSetting, int eliteSize,
                                     int localSearchFrequency, double f, double cr,
-                                    int localSearchStartEvaluations,
+                                    int localSearchStartEvaluations, int localSearchSteps,
                                     MetricAccumulator accumulator) throws IOException {
         writer.write(String.format(Locale.US, "%s,%s,%d,%d,%d,%s,%d,%s,%s,%s,%s,%s,%s",
-                algorithm.resultLabel(eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations),
+                algorithm.resultLabel(eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, localSearchSteps),
                 spec.getName(), dimension, populationSize,
                 maxEvaluations, limitLabel(algorithm, limitSetting), accumulator.size(),
                 pair(accumulator, EEMetrics::getSuccessfulExplorationRatio),
@@ -415,11 +429,11 @@ public final class EEAnalysisRunner {
     private static void writeTableRow(BufferedWriter writer, EEAlgorithm algorithm, EEProblemSpec spec, int dimension, int populationSize,
                                       int maxEvaluations, LimitSetting limitSetting, int eliteSize,
                                       int localSearchFrequency, double f, double cr,
-                                      int localSearchStartEvaluations,
+                                      int localSearchStartEvaluations, int localSearchSteps,
                                       MetricAccumulator accumulator) throws IOException {
         writer.write(String.format(Locale.US,
                 "%s & %s & %d & %d & %d & %s & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.6g $\\pm$ %.6g \\\\%n",
-                algorithm.resultLabel(eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations),
+                algorithm.resultLabel(eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, localSearchSteps),
                 spec.getName(), dimension, populationSize,
                 maxEvaluations, limitLabel(algorithm, limitSetting),
                 accumulator.mean(EEMetrics::getSuccessfulExplorationRatio), accumulator.stdev(EEMetrics::getSuccessfulExplorationRatio),

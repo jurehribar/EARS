@@ -117,6 +117,7 @@ public enum EEAlgorithm {
     static final int DEFAULT_MDE_ELITE_SIZE = 1;
     static final int DEFAULT_MDE_LOCAL_SEARCH_FREQUENCY = 1;
     static final int DEFAULT_MDE_LOCAL_SEARCH_START_FE = 0;
+    static final int DEFAULT_MDE_LOCAL_SEARCH_STEPS = 10;
 
     private final String label;
     private final boolean usesLimit;
@@ -155,12 +156,12 @@ public enum EEAlgorithm {
     public NumberAlgorithm create(int populationSize, LimitSetting limitSetting, int dimension,
                                   int eliteSize, int localSearchFrequency, double f, double cr) {
         return create(populationSize, limitSetting, dimension, eliteSize, localSearchFrequency,
-                f, cr, DEFAULT_MDE_LOCAL_SEARCH_START_FE);
+                f, cr, DEFAULT_MDE_LOCAL_SEARCH_START_FE, DEFAULT_MDE_LOCAL_SEARCH_STEPS);
     }
 
     public NumberAlgorithm create(int populationSize, LimitSetting limitSetting, int dimension,
                                   int eliteSize, int localSearchFrequency, double f, double cr,
-                                  int localSearchStartEvaluations) {
+                                  int localSearchStartEvaluations, int localSearchSteps) {
         if (isDeOldNew()) {
             DE.Strategy strategy = this == DE_BEST_1_BIN_OLD_NEW
                     ? DE.Strategy.DE_BEST_1_BIN
@@ -182,11 +183,14 @@ public enum EEAlgorithm {
         if (localSearchStartEvaluations < 0) {
             throw new IllegalArgumentException("MDE local-search start evaluations must be non-negative");
         }
+        if (localSearchSteps < 1) {
+            throw new IllegalArgumentException("MDE local-search steps must be positive");
+        }
         DE.Strategy strategy = this == MDE_BEST_1_BIN
                 ? DE.Strategy.DE_BEST_1_BIN
                 : DE.Strategy.DE_RAND_1_BIN;
         return createMde(strategy, populationSize, eliteSize, localSearchFrequency,
-                f, cr, localSearchStartEvaluations);
+                f, cr, localSearchStartEvaluations, localSearchSteps);
     }
 
     public String resultLabel(int eliteSize, int localSearchFrequency) {
@@ -194,32 +198,35 @@ public enum EEAlgorithm {
     }
 
     public String resultLabel(int eliteSize, int localSearchFrequency, double f, double cr) {
-        return resultLabel(eliteSize, localSearchFrequency, f, cr, DEFAULT_MDE_LOCAL_SEARCH_START_FE);
+        return resultLabel(eliteSize, localSearchFrequency, f, cr, DEFAULT_MDE_LOCAL_SEARCH_START_FE, DEFAULT_MDE_LOCAL_SEARCH_STEPS);
     }
 
     public String resultLabel(int eliteSize, int localSearchFrequency, double f, double cr,
-                              int localSearchStartEvaluations) {
+                              int localSearchStartEvaluations, int localSearchSteps) {
         if (!isMde()) {
             return getLabel();
         }
         return getLabel() + "-elite" + eliteSize + "-freq" + localSearchFrequency
                 + "-startFE" + localSearchStartEvaluations
+                // default 10 steps is left out so existing history file names stay valid
+                + (localSearchSteps == DEFAULT_MDE_LOCAL_SEARCH_STEPS ? "" : "-steps" + localSearchSteps)
                 + "-F" + Double.toString(f) + "-CR" + Double.toString(cr);
     }
 
     private static NumberAlgorithm createMde(DE.Strategy strategy, int populationSize) {
         return createMde(strategy, populationSize, DEFAULT_MDE_ELITE_SIZE,
                 DEFAULT_MDE_LOCAL_SEARCH_FREQUENCY, DEFAULT_MDE_F, DEFAULT_MDE_CR,
-                DEFAULT_MDE_LOCAL_SEARCH_START_FE);
+                DEFAULT_MDE_LOCAL_SEARCH_START_FE, DEFAULT_MDE_LOCAL_SEARCH_STEPS);
     }
 
     private static NumberAlgorithm createMde(DE.Strategy strategy, int populationSize,
                                              int eliteSize, int localSearchFrequency, double f, double cr,
-                                             int localSearchStartEvaluations) {
+                                             int localSearchStartEvaluations, int localSearchSteps) {
         return new MDELogging(strategy, populationSize, f, cr,
                 eliteSize, localSearchFrequency, localSearchStartEvaluations,
-                new GradientDescentLocalSearch());
+                new GradientDescentLocalSearch(1.0, localSearchSteps, 20));
     }
+
 
     private static NumberAlgorithm createDeOldNew(DE.Strategy strategy, int populationSize) {
         return createDeOldNew(strategy, populationSize, DEFAULT_MDE_F, DEFAULT_MDE_CR);

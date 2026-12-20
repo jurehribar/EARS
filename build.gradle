@@ -123,6 +123,7 @@ def mdeEliteSize = mdeExperimentProps.getProperty('mde.eliteSize', '1').trim()
 def mdeLocalSearchFrequency = mdeExperimentProps.getProperty('mde.localSearchFrequency', '1').trim()
 def mdeLocalSearchStartFE = (findProperty('mdeLocalSearchStartFE')
         ?: mdeExperimentProps.getProperty('mde.localSearchStartFE', '0')).toString().trim()
+def mdeLocalSearchSteps = mdeExperimentProps.getProperty('mde.localSearchSteps', '10').trim()
 def mdeF = mdeExperimentProps.getProperty('mde.F', '0.5').trim()
 def mdeCR = mdeExperimentProps.getProperty('mde.CR', '0.9').trim()
 
@@ -133,7 +134,7 @@ def runMdeTask = tasks.register('runMdeEEExperiment', JavaExec) {
     mainClass = 'org.um.feri.ears.experiment.ee.EEExperimentRunner'
     args mdeAlgorithm, mdeHistoryDir, mdeProblem, mdeDimension, mdePopulation,
             mdeEvaluations, 'K', mdeRun, mdeEliteSize, mdeLocalSearchFrequency, mdeF, mdeCR,
-            mdeLocalSearchStartFE
+            mdeLocalSearchStartFE, mdeLocalSearchSteps
 }
 
 def analyzeMdeTask = tasks.register('analyzeMdeEEExperiment', JavaExec) {
@@ -143,7 +144,7 @@ def analyzeMdeTask = tasks.register('analyzeMdeEEExperiment', JavaExec) {
     mainClass = 'org.um.feri.ears.experiment.ee.EEAnalysisRunner'
     args mdeAlgorithm, mdeHistoryDir, mdeAnalysisDir, mdeProblem, mdeDimension,
             mdePopulation, mdeEvaluations, 'K', mdeEliteSize, mdeLocalSearchFrequency, mdeF, mdeCR,
-            mdeLocalSearchStartFE
+            mdeLocalSearchStartFE, mdeLocalSearchSteps
     mustRunAfter runMdeTask
 }
 
@@ -164,7 +165,7 @@ def analyzeMdeVsDeTask = tasks.register('analyzeMdeVsDeExperiment', JavaExec) {
     mainClass = 'org.um.feri.ears.experiment.ee.EEAnalysisRunner'
     args '--compare', mdeAlgorithm, deAlgorithm, mdeHistoryDir, mdeAnalysisDir,
             mdeProblem, mdeDimension, mdePopulation, mdeEvaluations, 'K',
-            mdeEliteSize, mdeLocalSearchFrequency, mdeF, mdeCR, mdeLocalSearchStartFE
+            mdeEliteSize, mdeLocalSearchFrequency, mdeF, mdeCR, mdeLocalSearchStartFE, mdeLocalSearchSteps
     mustRunAfter runMdeTask, runDeTask
 }
 
@@ -253,7 +254,7 @@ tasks.register('runSOBenchmarkJureH', JavaExec) {
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'org.um.feri.ears.examples.SOBenchmarkJureH'
     args mdeStrategyValue, mdeEliteSize, mdeLocalSearchFrequency, mdeLocalSearchStartFE,
-            mdeProblem, mdeDimension, mdeEvaluations, mdePopulation, mdeF, mdeCR
+            mdeProblem, mdeDimension, mdeEvaluations, mdePopulation, mdeF, mdeCR, mdeLocalSearchSteps
 }
 
 configurations {
