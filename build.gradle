@@ -168,6 +168,61 @@ def analyzeMdeVsDeTask = tasks.register('analyzeMdeVsDeExperiment', JavaExec) {
     mustRunAfter runMdeTask, runDeTask
 }
 
+// Baseline algorithms (OldNew parent logging). Each one gets a run task, an analyze task and a
+// runAndAnalyze task. Analysis output goes to <mde.analysisDir>/<algorithm label>, so the
+// baselines do not overwrite each other or the MDE analysis.
+def baselineRunTasks = [
+        runJadeEEExperiment    : 'JADEOldNew',
+        runLshadeEEExperiment  : 'LSHADEOldNew',
+        runJDElscopEEExperiment: 'jDElscopOldNew',
+].collect { taskName, algorithmLabel ->
+    tasks.register(taskName, JavaExec) {
+        group = 'MDE experiments'
+        description = "Run the logged ${algorithmLabel} baseline (OldNew parents) with the problem, " +
+                'dimension, population, evaluations and runs from config.properties.'
+        classpath = sourceSets.main.runtimeClasspath
+        mainClass = 'org.um.feri.ears.experiment.ee.EEExperimentRunner'
+        args algorithmLabel, mdeHistoryDir, mdeProblem, mdeDimension, mdePopulation,
+                mdeEvaluations, 'K', mdeRun
+        mustRunAfter runMdeTask, runDeTask
+    }
+}
+
+tasks.register('runBaselineEEExperiments') {
+    group = 'MDE experiments'
+    description = 'Run the OldNew DE, JADE, L-SHADE and jDElscop baselines sequentially.'
+    dependsOn runDeTask, baselineRunTasks
+}
+
+[
+        [name: 'De',       label: deAlgorithm,      runTask: runDeTask],
+        [name: 'Jade',     label: 'JADEOldNew',     runTask: baselineRunTasks[0]],
+        [name: 'Lshade',   label: 'LSHADEOldNew',   runTask: baselineRunTasks[1]],
+        [name: 'JDElscop', label: 'jDElscopOldNew', runTask: baselineRunTasks[2]],
+].each { baseline ->
+    def analysisDir = "${mdeAnalysisDir}/${baseline.label}"
+    def analyzeTask = tasks.register("analyze${baseline.name}EEExperiment", JavaExec) {
+        group = 'MDE experiments'
+        description = "Analyze the ten logged ${baseline.label} runs into ${analysisDir}."
+        classpath = sourceSets.main.runtimeClasspath
+        mainClass = 'org.um.feri.ears.experiment.ee.EEAnalysisRunner'
+        args baseline.label, mdeHistoryDir, analysisDir, mdeProblem, mdeDimension,
+                mdePopulation, mdeEvaluations, 'K'
+        mustRunAfter baseline.runTask
+    }
+    tasks.register("runAndAnalyze${baseline.name}EEExperiment") {
+        group = 'MDE experiments'
+        description = "Run all ten ${baseline.label} repetitions, then perform E/E analysis into ${analysisDir}."
+        if (mdeRun.equalsIgnoreCase('all')) {
+            dependsOn baseline.runTask, analyzeTask
+        } else {
+            doLast {
+                throw new GradleException("runAndAnalyze${baseline.name}EEExperiment requires mde.run=all")
+            }
+        }
+    }
+}
+
 tasks.register('runAndAnalyzeMdeEEExperiment') {
     group = 'MDE experiments'
     description = 'Run all ten configured MDE repetitions, then perform E/E analysis.'

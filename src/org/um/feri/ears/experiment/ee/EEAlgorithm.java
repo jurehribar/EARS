@@ -4,6 +4,9 @@ import org.um.feri.ears.algorithms.NumberAlgorithm;
 import org.um.feri.ears.algorithms.so.abc.ABCLogging;
 import org.um.feri.ears.algorithms.so.de.DE;
 import org.um.feri.ears.algorithms.so.de.DELogging;
+import org.um.feri.ears.algorithms.so.de.jDElscop.jDElscopLogging;
+import org.um.feri.ears.algorithms.so.de.jade.JADELogging;
+import org.um.feri.ears.algorithms.so.de.lshade.LSHADELogging;
 import org.um.feri.ears.algorithms.so.de.mde.GradientDescentLocalSearch;
 import org.um.feri.ears.algorithms.so.de.mde.MDELogging;
 
@@ -67,6 +70,40 @@ public enum EEAlgorithm {
         @Override
         public NumberAlgorithm create(int populationSize, LimitSetting limitSetting, int dimension) {
             return createMde(DE.Strategy.DE_BEST_1_BIN, populationSize);
+        }
+
+        @Override
+        public String filePrefix(LimitSetting limitSetting) {
+            return getLabel();
+        }
+    },
+    // Baseline algorithms; OldNew logging: only the target vector is logged as the parent.
+    JADE_OLD_NEW("JADEOldNew", false) {
+        @Override
+        public NumberAlgorithm create(int populationSize, LimitSetting limitSetting, int dimension) {
+            return new JADELogging(populationSize, .05, .1, true);
+        }
+
+        @Override
+        public String filePrefix(LimitSetting limitSetting) {
+            return getLabel();
+        }
+    },
+    LSHADE_OLD_NEW("LSHADEOldNew", false) {
+        @Override
+        public NumberAlgorithm create(int populationSize, LimitSetting limitSetting, int dimension) {
+            return new LSHADELogging(populationSize, true);
+        }
+
+        @Override
+        public String filePrefix(LimitSetting limitSetting) {
+            return getLabel();
+        }
+    },
+    JDELSCOP_OLD_NEW("jDElscopOldNew", false) {
+        @Override
+        public NumberAlgorithm create(int populationSize, LimitSetting limitSetting, int dimension) {
+            return new jDElscopLogging(populationSize, true);
         }
 
         @Override
