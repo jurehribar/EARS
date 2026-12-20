@@ -33,12 +33,13 @@ public class SOBenchmarkJureH {
         if (cr < 0.0 || cr > 1.0) {
             throw new IllegalArgumentException("CR must be in [0, 1]");
         }
-        if (args.length > 10) {
+        int localSearchSteps = parsePositiveInt(args, 10, 10, "local-search steps");
+        if (args.length > 11) {
             throw new IllegalArgumentException(
                     "Usage: SOBenchmarkJureH [rand|best] [eliteSize>=0] "
                             + "[localSearchFrequency>=1] [localSearchStartEvaluations>=0] "
                             + "[problem] [dimension>=1] [maxEvaluations>=1] [populationSize>=1] "
-                            + "[F in (0,2]] [CR in [0,1]]");
+                            + "[F in (0,2]] [CR in [0,1]] [localSearchSteps>=1]");
         }
 
         DoubleProblem problem = createProblem(problemName, dimension);
@@ -46,18 +47,18 @@ public class SOBenchmarkJureH {
         Benchmark.printInfo = false; //prints one on one results
         System.out.printf("Running JureH benchmark: strategy=%s, problem=%s, dimension=%d, "
                         + "maxEvaluations=%d, populationSize=%d, F=%s, CR=%s, eliteSize=%d, "
-                        + "localSearchFrequency=%d, localSearchStartEvaluations=%d%n",
+                        + "localSearchFrequency=%d, localSearchStartEvaluations=%d, localSearchSteps=%d%n",
                 strategy.label, problem.getName(), dimension, maxEvaluations, populationSize,
-                f, cr, eliteSize, localSearchFrequency, localSearchStartEvaluations);
+                f, cr, eliteSize, localSearchFrequency, localSearchStartEvaluations, localSearchSteps);
 
         ArrayList<NumberAlgorithm> algorithms = new ArrayList<>();
 
         algorithms.add(new MDE(strategy, populationSize, f, cr, eliteSize, localSearchFrequency,
                  localSearchStartEvaluations,
-                new GradientDescentLocalSearch()));
+                new GradientDescentLocalSearch(1.0, localSearchSteps, 20)));
         //----
         algorithms.add(new MDE(DE.Strategy.DE_RAND_1_BIN, populationSize, f, cr, eliteSize, localSearchFrequency,
-                localSearchStartEvaluations, new GradientDescentLocalSearch()));
+                localSearchStartEvaluations, new GradientDescentLocalSearch(1.0, localSearchSteps, 20)));
 
         algorithms.add(new DE(strategy, populationSize, f, cr));
         //---
