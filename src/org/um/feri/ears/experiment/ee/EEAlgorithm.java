@@ -208,8 +208,7 @@ public enum EEAlgorithm {
         }
         return getLabel() + "-elite" + eliteSize + "-freq" + localSearchFrequency
                 + "-startFE" + localSearchStartEvaluations
-                // default 10 steps is left out so existing history file names stay valid
-                + (localSearchSteps == DEFAULT_MDE_LOCAL_SEARCH_STEPS ? "" : "-steps" + localSearchSteps)
+                + "-steps" + localSearchSteps
                 + "-F" + Double.toString(f) + "-CR" + Double.toString(cr);
     }
 
