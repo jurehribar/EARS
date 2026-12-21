@@ -20,8 +20,12 @@ final class EEWindowedSeries {
     private EEWindowedSeries() {
     }
 
-    static void write(Path seriesDir, String stem, List<EELogNode> nodes) throws IOException {
+    /** Lower bound for the logarithmic best-error axis (an error of exactly 0 cannot be drawn on a log scale). */
+    static final double LOG_FLOOR = 1e-16;
+
+    static void write(Path seriesDir, String stem, List<EELogNode> nodes, double optimum) throws IOException {
         List<Window> windows = calculate(nodes, WINDOW_SIZE);
+        writeBest(seriesDir.resolve(stem + "-window-best.dat"), windows, optimum);
         writeExplorationRatios(seriesDir.resolve(stem + "-window-exploration-ratios.dat"), windows);
         writeExplorationExploitationRatios(
                 seriesDir.resolve(stem + "-window-exploration-exploitation-ratios.dat"), windows);
@@ -45,10 +49,12 @@ final class EEWindowedSeries {
         int unsuccessfulExploitation = 0;
         int nodesInWindow = 0;
         long processedNodes = 0;
+        double bestFitness = Double.POSITIVE_INFINITY;
 
         for (EELogNode node : ordered) {
             nodesInWindow++;
             processedNodes++;
+            bestFitness = Math.min(bestFitness, node.getFitness());
             switch (node.getType()) {
                 case SUCCESSFUL_EXPLORATION:
                     successfulExploration++;
@@ -75,7 +81,7 @@ final class EEWindowedSeries {
             if (nodesInWindow == windowSize) {
                 windows.add(new Window(processedNodes, nodesInWindow,
                         successfulExploration, failedExploration, deceptiveExploration, successfulRejection,
-                        successfulExploitation, unsuccessfulExploitation));
+                        successfulExploitation, unsuccessfulExploitation, bestFitness));
                 successfulExploration = 0;
                 failedExploration = 0;
                 deceptiveExploration = 0;
@@ -88,6 +94,41 @@ final class EEWindowedSeries {
 
         // The article pipeline emits complete 100-evaluation blocks only.
         return windows;
+    }
+
+    /**
+     * Best-so-far fitness at the end of every window. best_error = best_fitness - f* (global optimum of the problem)
+     * and is the value drawn on the logarithmic right axis of the window-all-types plot.
+     */
+    private static void writeBest(Path file, List<Window> windows, double optimum) throws IOException {
+        try (BufferedWriter writer = Files.newBufferedWriter(file)) {
+            writer.write("evaluation_end best_fitness best_error");
+            writer.newLine();
+            for (Window window : windows) {
+                writer.write(String.format(Locale.US, "%d %.15e %.15e",
+                        window.evaluationEnd(), window.bestFitness(), window.bestFitness() - optimum));
+                writer.newLine();
+            }
+        }
+    }
+
+    /**
+     * Gnuplot commands that add the best-so-far error (log scale, right axis) to a plot.
+     * Style agreed for the convergence line: magenta, solid, with a white outline so it is visible on dark lines.
+     */
+    static String bestAxisSettings() {
+        return "set ytics nomirror\n"
+                + "set logscale y2\n"
+                + "set format y2 '10^{%T}'\n"
+                + "set y2tics\n"
+                + "set y2label 'Best-so-far error f - f* (log)'\n"
+                + "set key outside right\n";
+    }
+
+    static String bestLines(String bestData) {
+        String using = "using 1:($3 > " + LOG_FLOOR + " ? $3 : " + LOG_FLOOR + ")";
+        return "     '" + bestData + "' " + using + " axes x1y2 with lines linewidth 7 lc rgb 'white' notitle, \\\n"
+                + "     '" + bestData + "' " + using + " axes x1y2 with lines linewidth 3.5 lc rgb '#ff00ff' title 'Best-so-far'\n";
     }
 
     private static void writeExplorationRatios(Path file, List<Window> windows) throws IOException {
@@ -120,6 +161,7 @@ final class EEWindowedSeries {
     private static void writeGnuplotScripts(Path seriesDir, String stem) throws IOException {
         String explorationData = stem + "-window-exploration-ratios.dat";
         String overviewData = stem + "-window-exploration-exploitation-ratios.dat";
+        String bestData = stem + "-window-best.dat";
 
         try (BufferedWriter writer = Files.newBufferedWriter(seriesDir.resolve(stem + "-window-exploration-types.plt"))) {
             writePlotHeader(writer, stem + "-window-exploration-types.png");
@@ -145,12 +187,14 @@ final class EEWindowedSeries {
         // are displayed together using the color convention from the paper.
         try (BufferedWriter writer = Files.newBufferedWriter(seriesDir.resolve(stem + "-window-all-types.plt"))) {
             writePlotHeader(writer, stem + "-window-all-types.png");
+            writer.write(bestAxisSettings());
             writer.write("plot '" + explorationData + "' using 1:2 with lines linewidth 2 lc rgb 'blue' title 'Failed exploration', \\\n");
             writer.write("     '" + explorationData + "' using 1:3 with lines linewidth 2 lc rgb 'red' title 'Successful exploration', \\\n");
             writer.write("     '" + explorationData + "' using 1:4 with lines linewidth 2 lc rgb 'green' title 'Deceptive exploration', \\\n");
             writer.write("     '" + explorationData + "' using 1:5 with lines linewidth 2 lc rgb 'orange' title 'Successful rejection', \\\n");
             writer.write("     '" + overviewData + "' using 1:4 with lines linewidth 2 lc rgb 'black' title 'Successful exploitation', \\\n");
-            writer.write("     '" + overviewData + "' using 1:5 with lines linewidth 2 lc rgb 'gray' title 'Unsuccessful exploitation'\n");
+            writer.write("     '" + overviewData + "' using 1:5 with lines linewidth 2 lc rgb 'gray' title 'Unsuccessful exploitation', \\\n");
+            writer.write(bestLines(bestData));
         }
     }
 
@@ -174,10 +218,12 @@ final class EEWindowedSeries {
         private final int successfulRejection;
         private final int successfulExploitation;
         private final int unsuccessfulExploitation;
+        private final double bestFitness;
 
         Window(long evaluationEnd, int nodeCount, int successfulExploration, int failedExploration,
                int deceptiveExploration, int successfulRejection, int successfulExploitation,
-               int unsuccessfulExploitation) {
+               int unsuccessfulExploitation, double bestFitness) {
+            this.bestFitness = bestFitness;
             this.evaluationEnd = evaluationEnd;
             this.nodeCount = nodeCount;
             this.successfulExploration = successfulExploration;
@@ -189,6 +235,8 @@ final class EEWindowedSeries {
         }
 
         long evaluationEnd() { return evaluationEnd; }
+
+        double bestFitness() { return bestFitness; }
 
         double explorationRatio() { return ratio(explorationCount(), nodeCount); }
 

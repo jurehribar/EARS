@@ -2,6 +2,8 @@ package org.um.feri.ears.experiment.ee;
 
 import org.um.feri.ears.problems.DoubleProblem;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 public final class EERunAnalyzer {
@@ -14,11 +16,17 @@ public final class EERunAnalyzer {
         double basinTolerance = localSearchStep * problem.getNumberOfDimensions() / 10.0;
         AttractorLocalSearch localSearch = new AttractorLocalSearch(localSearchStep);
 
-        for (EELogNode node : nodes) {
+        List<EELogNode> ordered = new ArrayList<>(nodes);
+        ordered.sort(Comparator.comparingLong(EELogNode::getId));
+        // Log IDs keep counting across runs when all runs are executed in one JVM, so the evaluation index
+        // within the run is the position in ID order (1-based), not the ID itself.
+        long evaluation = 0;
+        for (EELogNode node : ordered) {
+            evaluation++;
             Attractor attractor = localSearch.find(problem, node.getVariables());
             node.setAttractor(attractor);
             metrics.addLocalSearchEvaluations(attractor.getEvaluations());
-            metrics.observeFitness(node.getFitness());
+            metrics.observeFitness(node.getFitness(), evaluation);
         }
 
         for (EELogNode node : nodes) {
@@ -30,6 +38,9 @@ public final class EERunAnalyzer {
 
             ExplorationType type = classify(node, node.getParent(), basinTolerance);
             node.setType(type);
+            node.setRelativeFitness(relativeDifference(node.getFitness(), node.getParent().getFitness()));
+            node.setRelativeBasin(relativeDifference(node.getAttractor().getFitness(),
+                    node.getParent().getAttractor().getFitness()));
             metrics.add(type);
         }
 
@@ -74,6 +85,18 @@ public final class EERunAnalyzer {
         }
 
         return childBetter ? ExplorationType.SUCCESSFUL_EXPLOITATION : ExplorationType.UNSUCCESSFUL_EXPLOITATION;
+    }
+
+    /**
+     * Relative difference as in the exploration-and-exploitation predecessor (ATMetrics):
+     * |(|a| - |b|)| divided by the absolute value of the worse (larger) of the two, so the result is in [0, 1]
+     * for non-negative fitness values.
+     */
+    static double relativeDifference(double child, double parent) {
+        double absChild = Math.abs(child);
+        double absParent = Math.abs(parent);
+        double denominator = child <= parent ? absParent : absChild;
+        return denominator == 0.0 ? 0.0 : Math.abs(absChild - absParent) / denominator;
     }
 
     private static double distance(double[] a, double[] b) {

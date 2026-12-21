@@ -301,7 +301,8 @@ public final class EEAnalysisRunner {
             List<EELogNode> nodes = EERunLogReader.read(file);
             EEMetrics metrics = EERunAnalyzer.analyze(problem, spec.getLocalSearchStep(), nodes);
             accumulator.add(metrics);
-            writeRunSeries(outputDir, file.getFileName().toString().replace(".csv", ""), nodes);
+            writeRunSeries(outputDir, file.getFileName().toString().replace(".csv", ""), nodes,
+                    problem.getGlobalOptima()[0]);
         }
         if (accumulator.size() != REPETITIONS) {
             throw new IOException("Expected " + REPETITIONS + " history files for "
@@ -312,7 +313,8 @@ public final class EEAnalysisRunner {
         return accumulator;
     }
 
-    private static void writeRunSeries(Path outputDir, String stem, List<EELogNode> nodes) throws IOException {
+    private static void writeRunSeries(Path outputDir, String stem, List<EELogNode> nodes, double optimum)
+            throws IOException {
         Path seriesDir = outputDir.resolve("series");
         Files.createDirectories(seriesDir);
         Path dataFile = seriesDir.resolve(stem + "-types.dat");
@@ -344,7 +346,8 @@ public final class EEAnalysisRunner {
         }
 
         writeGnuplotScripts(seriesDir, stem);
-        EEWindowedSeries.write(seriesDir, stem, nodes);
+        EEWindowedSeries.write(seriesDir, stem, nodes, optimum);
+        EERelativeSeries.write(seriesDir, stem, nodes);
     }
 
     private static void writeGnuplotScripts(Path seriesDir, String stem) throws IOException {
@@ -376,13 +379,15 @@ public final class EEAnalysisRunner {
                                      int localSearchFrequency, double f, double cr,
                                      int localSearchStartEvaluations, int localSearchSteps,
                                      MetricAccumulator accumulator) throws IOException {
-        writer.write(String.format(Locale.US, "%s,%s,%d,%d,%d,%s,%d,%.8f,%.8f,%.8f,%.8f,%.12f,%.12f",
+        writer.write(String.format(Locale.US, "%s,%s,%d,%d,%d,%s,%d,%.8f,%.8f,%.8f,%.8f,%.12f,%.12f,%.2f,%.2f",
                 algorithm.resultLabel(eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, localSearchSteps),
                 spec.getName(), dimension, populationSize,
                 maxEvaluations, limitLabel(algorithm, limitSetting), accumulator.size(),
                 accumulator.mean(EEMetrics::getExplorationRatio), accumulator.stdev(EEMetrics::getExplorationRatio),
                 accumulator.mean(EEMetrics::getExploitationRatio), accumulator.stdev(EEMetrics::getExploitationRatio),
-                accumulator.mean(EEMetrics::getBestFitness), accumulator.stdev(EEMetrics::getBestFitness)));
+                accumulator.mean(EEMetrics::getBestFitness), accumulator.stdev(EEMetrics::getBestFitness),
+                accumulator.mean(EEMetrics::getBestFitnessEvaluation),
+                accumulator.stdev(EEMetrics::getBestFitnessEvaluation)));
         writer.newLine();
     }
 
@@ -409,7 +414,7 @@ public final class EEAnalysisRunner {
     }
 
     private static void writeSummaryHeader(BufferedWriter writer) throws IOException {
-        writer.write("algorithm,problem,dimension,population,evaluations,limit,runs,exploration_mean,exploration_stdev,exploitation_mean,exploitation_stdev,best_fitness_mean,best_fitness_stdev");
+        writer.write("algorithm,problem,dimension,population,evaluations,limit,runs,exploration_mean,exploration_stdev,exploitation_mean,exploitation_stdev,best_fitness_mean,best_fitness_stdev,best_fit_in_fes_mean,best_fit_in_fes_stdev");
         writer.newLine();
     }
 
@@ -419,10 +424,10 @@ public final class EEAnalysisRunner {
     }
 
     private static void writeTableHeader(BufferedWriter writer) throws IOException {
-        writer.write("\\begin{longtable}{llrrrrrrrrrrrrr}\n");
-        writer.write("Algorithm & Problem & D & Pop. & FEs & Limit & SE & FE & DE & SR & SX & UX & XPL & XPT & Best \\\\ \\hline\n");
+        writer.write("\\begin{longtable}{llrrrrrrrrrrrrrr}\n");
+        writer.write("Algorithm & Problem & D & Pop. & FEs & Limit & SE & FE & DE & SR & SX & UX & XPL & XPT & Best & BestFitInFEs \\\\ \\hline\n");
         writer.write("\\endfirsthead\n");
-        writer.write("Algorithm & Problem & D & Pop. & FEs & Limit & SE & FE & DE & SR & SX & UX & XPL & XPT & Best \\\\ \\hline\n");
+        writer.write("Algorithm & Problem & D & Pop. & FEs & Limit & SE & FE & DE & SR & SX & UX & XPL & XPT & Best & BestFitInFEs \\\\ \\hline\n");
         writer.write("\\endhead\n");
     }
 
@@ -432,7 +437,7 @@ public final class EEAnalysisRunner {
                                       int localSearchStartEvaluations, int localSearchSteps,
                                       MetricAccumulator accumulator) throws IOException {
         writer.write(String.format(Locale.US,
-                "%s & %s & %d & %d & %d & %s & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.6g $\\pm$ %.6g \\\\%n",
+                "%s & %s & %d & %d & %d & %s & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.4f $\\pm$ %.4f & %.6g $\\pm$ %.6g & %.0f $\\pm$ %.0f \\\\%n",
                 algorithm.resultLabel(eliteSize, localSearchFrequency, f, cr, localSearchStartEvaluations, localSearchSteps),
                 spec.getName(), dimension, populationSize,
                 maxEvaluations, limitLabel(algorithm, limitSetting),
@@ -444,7 +449,9 @@ public final class EEAnalysisRunner {
                 accumulator.mean(EEMetrics::getUnsuccessfulExploitationRatio), accumulator.stdev(EEMetrics::getUnsuccessfulExploitationRatio),
                 accumulator.mean(EEMetrics::getExplorationRatio), accumulator.stdev(EEMetrics::getExplorationRatio),
                 accumulator.mean(EEMetrics::getExploitationRatio), accumulator.stdev(EEMetrics::getExploitationRatio),
-                accumulator.mean(EEMetrics::getBestFitness), accumulator.stdev(EEMetrics::getBestFitness)));
+                accumulator.mean(EEMetrics::getBestFitness), accumulator.stdev(EEMetrics::getBestFitness),
+                accumulator.mean(EEMetrics::getBestFitnessEvaluation),
+                accumulator.stdev(EEMetrics::getBestFitnessEvaluation)));
     }
 
     private static String limitLabel(EEAlgorithm algorithm, LimitSetting limitSetting) {

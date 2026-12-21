@@ -12,6 +12,7 @@ public final class EEMetrics {
     private int rootNodes;
     private long localSearchEvaluations;
     private double bestFitness = Double.POSITIVE_INFINITY;
+    private long bestFitnessEvaluation;
 
     public void add(ExplorationType type) {
         switch (type) {
@@ -46,7 +47,13 @@ public final class EEMetrics {
     }
 
     public void addLocalSearchEvaluations(long evaluations) { localSearchEvaluations += evaluations; }
-    public void observeFitness(double fitness) { bestFitness = Math.min(bestFitness, fitness); }
+    /** Records a fitness value; the evaluation index is kept when the best fitness strictly improves. */
+    public void observeFitness(double fitness, long evaluation) {
+        if (fitness < bestFitness) {
+            bestFitness = fitness;
+            bestFitnessEvaluation = evaluation;
+        }
+    }
 
     public int getExploration() { return successfulExploration + successfulRejection + deceptiveExploration + failedExploration; }
     public int getExploitation() { return successfulExploitation + unsuccessfulExploitation; }
@@ -70,4 +77,6 @@ public final class EEMetrics {
     public int getUnsuccessfulExploitation() { return unsuccessfulExploitation; }
     public long getLocalSearchEvaluations() { return localSearchEvaluations; }
     public double getBestFitness() { return bestFitness; }
+    /** Evaluation index within the run (1-based) at which the best fitness was last improved (BestFitInFEs). */
+    public double getBestFitnessEvaluation() { return bestFitnessEvaluation; }
 }
