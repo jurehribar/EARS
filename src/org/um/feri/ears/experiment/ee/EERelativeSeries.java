@@ -103,6 +103,7 @@ final class EERelativeSeries {
         writer.write("set yrange [0:1.02]\n");
         writer.write("set ytics 0,0.1,1\n");
         writer.write("set grid ytics lc rgb '#dddddd' linewidth 1\n");
+        writer.write("set key off\n");
         writer.write(EEWindowedSeries.bestAxisSettings());
     }
 }

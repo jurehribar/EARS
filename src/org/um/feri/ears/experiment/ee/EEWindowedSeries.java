@@ -121,8 +121,7 @@ final class EEWindowedSeries {
                 + "set logscale y2\n"
                 + "set format y2 '10^{%T}'\n"
                 + "set y2tics\n"
-                + "set y2label 'Best-so-far error f - f* (log)'\n"
-                + "set key outside right\n";
+                + "set y2label 'Best-so-far error f - f* (log)'\n";
     }
 
     static String bestLines(String bestData) {
@@ -213,6 +212,8 @@ final class EEWindowedSeries {
         writer.write("set yrange [-0.02:1.02]\n");
         writer.write("set ytics 0,0.2,1\n");
         writer.write("set grid ytics lc rgb '#dddddd' linewidth 1\n");
+        // No legend on the plots: colours and symbols are described once in the text (as in the published articles).
+        writer.write("set key off\n");
     }
 
     static final class Window {

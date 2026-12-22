@@ -356,6 +356,7 @@ public final class EEAnalysisRunner {
             writer.write("set output '" + stem + "-xpl-xpt.png'\n");
             writer.write("set xlabel 'Evaluation index'\n");
             writer.write("set ylabel 'Cumulative events'\n");
+            writer.write("set key off\n");
             writer.write("plot '" + stem + "-types.dat' using 1:2 with lines linewidth 2 lc rgb 'red' title 'XPL', \\\n");
             writer.write("     '" + stem + "-types.dat' using 1:3 with lines linewidth 2 lc rgb 'blue' title 'XPT'\n");
         }
@@ -365,6 +366,7 @@ public final class EEAnalysisRunner {
             writer.write("set output '" + stem + "-types.png'\n");
             writer.write("set xlabel 'Evaluation index'\n");
             writer.write("set ylabel 'Cumulative events'\n");
+            writer.write("set key off\n");
             writer.write("plot '" + stem + "-types.dat' using 1:4 with lines linewidth 2 lc rgb 'red' title 'SE', \\\n");
             writer.write("     '" + stem + "-types.dat' using 1:5 with lines linewidth 2 lc rgb 'blue' title 'FE', \\\n");
             writer.write("     '" + stem + "-types.dat' using 1:6 with lines linewidth 2 lc rgb 'green' title 'DE', \\\n");
@@ -425,9 +427,9 @@ public final class EEAnalysisRunner {
 
     private static void writeTableHeader(BufferedWriter writer) throws IOException {
         writer.write("\\begin{longtable}{llrrrrrrrrrrrrrr}\n");
-        writer.write("Algorithm & Problem & D & Pop. & FEs & Limit & SE & FE & DE & SR & SX & UX & XPL & XPT & Best & BestFitInFEs \\\\ \\hline\n");
+        writer.write("Algorithm & Problem & D & Pop. & FEs & Limit & $SE_{xpl}$ & $FE_{xpl}$ & $DE_{xpl}$ & $SR_{xpl}$ & $SE_{xpt}$ & $UE_{xpt}$ & XPL & XPT & Best & BestFitInFEs \\\\ \\hline\n");
         writer.write("\\endfirsthead\n");
-        writer.write("Algorithm & Problem & D & Pop. & FEs & Limit & SE & FE & DE & SR & SX & UX & XPL & XPT & Best & BestFitInFEs \\\\ \\hline\n");
+        writer.write("Algorithm & Problem & D & Pop. & FEs & Limit & $SE_{xpl}$ & $FE_{xpl}$ & $DE_{xpl}$ & $SR_{xpl}$ & $SE_{xpt}$ & $UE_{xpt}$ & XPL & XPT & Best & BestFitInFEs \\\\ \\hline\n");
         writer.write("\\endhead\n");
     }
 
