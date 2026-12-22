@@ -16,6 +16,8 @@ import java.util.Locale;
 final class EEWindowedSeries {
 
     static final int WINDOW_SIZE = 100;
+    /** Wider windows for the stacked-area plot; 100-evaluation windows alternate between DE and local search in MDE. */
+    static final int STACKED_WINDOW_SIZE = 2000;
 
     private EEWindowedSeries() {
     }
@@ -27,6 +29,8 @@ final class EEWindowedSeries {
         List<Window> windows = calculate(nodes, WINDOW_SIZE);
         writeBest(seriesDir.resolve(stem + "-window-best.dat"), windows, optimum);
         writeAllTypesNormalized(seriesDir.resolve(stem + "-window-all-types-normalized.dat"), windows);
+        writeAllTypesStacked(seriesDir.resolve(stem + "-window-all-types-normalized-stacked.dat"),
+                calculate(nodes, STACKED_WINDOW_SIZE));
         writeExplorationRatios(seriesDir.resolve(stem + "-window-exploration-ratios.dat"), windows);
         writeExplorationExploitationRatios(
                 seriesDir.resolve(stem + "-window-exploration-exploitation-ratios.dat"), windows);
@@ -154,6 +158,36 @@ final class EEWindowedSeries {
         }
     }
 
+    /**
+     * Cumulative shares of all classified evaluations in STACKED_WINDOW_SIZE windows, drawn as stacked areas:
+     * column 2 = SE_xpl, 3 = +FE_xpl, 4 = +DE_xpl, 5 = +SR_xpl (= XPL), 6 = +SE_xpt, 7 = +UE_xpt (= 1).
+     */
+    private static void writeAllTypesStacked(Path file, List<Window> windows) throws IOException {
+        try (BufferedWriter writer = Files.newBufferedWriter(file)) {
+            writer.write("evaluation_end cum_se_xpl cum_fe_xpl cum_de_xpl cum_sr_xpl cum_se_xpt cum_ue_xpt");
+            writer.newLine();
+            boolean first = true;
+            for (Window window : windows) {
+                double c1 = window.shareOfClassified(window.successfulExploration);
+                double c2 = c1 + window.shareOfClassified(window.failedExploration);
+                double c3 = c2 + window.shareOfClassified(window.deceptiveExploration);
+                double c4 = c3 + window.shareOfClassified(window.successfulRejection);
+                double c5 = c4 + window.shareOfClassified(window.successfulExploitation);
+                double c6 = c5 + window.shareOfClassified(window.unsuccessfulExploitation);
+                if (first) {
+                    // repeat the first window at its start so the areas begin at evaluation 0
+                    writer.write(String.format(Locale.US, "%d %.12f %.12f %.12f %.12f %.12f %.12f",
+                            window.evaluationEnd() - window.nodeCount, c1, c2, c3, c4, c5, c6));
+                    writer.newLine();
+                    first = false;
+                }
+                writer.write(String.format(Locale.US, "%d %.12f %.12f %.12f %.12f %.12f %.12f",
+                        window.evaluationEnd(), c1, c2, c3, c4, c5, c6));
+                writer.newLine();
+            }
+        }
+    }
+
     private static void writeExplorationRatios(Path file, List<Window> windows) throws IOException {
         try (BufferedWriter writer = Files.newBufferedWriter(file)) {
             writer.write("evaluation_end failed_exploration successful_exploration deceptive_exploration successful_rejection");
@@ -237,6 +271,24 @@ final class EEWindowedSeries {
             writer.write("     '" + normalizedData + "' using 1:2 with lines linewidth 2 lc rgb 'red' title 'SE_xpl', \\\n");
             writer.write("     '" + normalizedData + "' using 1:4 with lines linewidth 2 lc rgb 'green' title 'DE_xpl', \\\n");
             writer.write("     '" + normalizedData + "' using 1:5 with lines linewidth 2 lc rgb 'orange' title 'SR_xpl', \\\n");
+            writer.write(bestLines(bestData));
+        }
+
+        // Stacked areas of the same shares in wider windows (STACKED_WINDOW_SIZE), bottom to top:
+        // SE_xpl, FE_xpl, DE_xpl, SR_xpl, SE_xpt, UE_xpt.
+        String stackedData = stem + "-window-all-types-normalized-stacked.dat";
+        try (BufferedWriter writer = Files.newBufferedWriter(seriesDir.resolve(stem + "-window-all-types-normalized-stacked.plt"))) {
+            writePlotHeader(writer, stem + "-window-all-types-normalized-stacked.png");
+            writer.write("set xlabel 'Evaluation index (" + STACKED_WINDOW_SIZE + "-evaluation windows)'\n");
+            writer.write("set ylabel 'Share of all evaluations'\n");
+            writer.write("set yrange [0:1]\n");
+            writer.write(bestAxisSettings());
+            writer.write("plot '" + stackedData + "' using 1:(0):2 with filledcurves lc rgb 'red' title 'SE_xpl', \\\n");
+            writer.write("     '" + stackedData + "' using 1:2:3 with filledcurves lc rgb 'blue' title 'FE_xpl', \\\n");
+            writer.write("     '" + stackedData + "' using 1:3:4 with filledcurves lc rgb 'green' title 'DE_xpl', \\\n");
+            writer.write("     '" + stackedData + "' using 1:4:5 with filledcurves lc rgb 'orange' title 'SR_xpl', \\\n");
+            writer.write("     '" + stackedData + "' using 1:5:6 with filledcurves lc rgb 'black' title 'SE_xpt', \\\n");
+            writer.write("     '" + stackedData + "' using 1:6:7 with filledcurves lc rgb '#bbbbbb' title 'UE_xpt', \\\n");
             writer.write(bestLines(bestData));
         }
     }
