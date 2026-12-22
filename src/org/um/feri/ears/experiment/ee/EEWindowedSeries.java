@@ -165,22 +165,28 @@ final class EEWindowedSeries {
 
         try (BufferedWriter writer = Files.newBufferedWriter(seriesDir.resolve(stem + "-window-exploration-types.plt"))) {
             writePlotHeader(writer, stem + "-window-exploration-types.png");
+            writer.write(bestAxisSettings());
             writer.write("plot '" + explorationData + "' using 1:2 with lines linewidth 2 lc rgb 'blue' title 'FailedExpl', \\\n");
             writer.write("     '" + explorationData + "' using 1:3 with lines linewidth 2 lc rgb 'red' title 'SuccesExpl', \\\n");
             writer.write("     '" + explorationData + "' using 1:4 with lines linewidth 2 lc rgb 'green' title 'DeceptiveExpl', \\\n");
-            writer.write("     '" + explorationData + "' using 1:5 with lines linewidth 2 lc rgb 'orange' title 'SuccesfullReject'\n");
+            writer.write("     '" + explorationData + "' using 1:5 with lines linewidth 2 lc rgb 'orange' title 'SuccesfullReject', \\\n");
+            writer.write(bestLines(bestData));
         }
 
         try (BufferedWriter writer = Files.newBufferedWriter(seriesDir.resolve(stem + "-window-xpl-xpt.plt"))) {
             writePlotHeader(writer, stem + "-window-xpl-xpt.png");
+            writer.write(bestAxisSettings());
             writer.write("plot '" + overviewData + "' using 1:2 with lines linewidth 2 lc rgb 'red' title 'Exploration', \\\n");
-            writer.write("     '" + overviewData + "' using 1:3 with lines linewidth 2 lc rgb 'blue' title 'Exploitation'\n");
+            writer.write("     '" + overviewData + "' using 1:3 with lines linewidth 2 lc rgb 'blue' title 'Exploitation', \\\n");
+            writer.write(bestLines(bestData));
         }
 
         try (BufferedWriter writer = Files.newBufferedWriter(seriesDir.resolve(stem + "-window-exploitation-types.plt"))) {
             writePlotHeader(writer, stem + "-window-exploitation-types.png");
+            writer.write(bestAxisSettings());
             writer.write("plot '" + overviewData + "' using 1:4 with lines linewidth 2 lc rgb 'black' title 'Successful exploitation', \\\n");
-            writer.write("     '" + overviewData + "' using 1:5 with lines linewidth 2 lc rgb 'gray' title 'Unsuccessful exploitation'\n");
+            writer.write("     '" + overviewData + "' using 1:5 with lines linewidth 2 lc rgb 'gray' title 'Unsuccessful exploitation', \\\n");
+            writer.write(bestLines(bestData));
         }
 
         // Article-style view: all six exploration/exploitation outcome ratios
