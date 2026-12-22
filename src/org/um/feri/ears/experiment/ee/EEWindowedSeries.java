@@ -26,6 +26,7 @@ final class EEWindowedSeries {
     static void write(Path seriesDir, String stem, List<EELogNode> nodes, double optimum) throws IOException {
         List<Window> windows = calculate(nodes, WINDOW_SIZE);
         writeBest(seriesDir.resolve(stem + "-window-best.dat"), windows, optimum);
+        writeAllTypesNormalized(seriesDir.resolve(stem + "-window-all-types-normalized.dat"), windows);
         writeExplorationRatios(seriesDir.resolve(stem + "-window-exploration-ratios.dat"), windows);
         writeExplorationExploitationRatios(
                 seriesDir.resolve(stem + "-window-exploration-exploitation-ratios.dat"), windows);
@@ -130,6 +131,29 @@ final class EEWindowedSeries {
                 + "     '" + bestData + "' " + using + " axes x1y2 with lines linewidth 3.5 lc rgb '#ff00ff' title 'Best-so-far'\n";
     }
 
+    /**
+     * All six types as shares of all classified evaluations in the window (XPL + XPT = 1), so the true
+     * exploration/exploitation proportion is visible. The existing window-all-types plot normalizes the
+     * exploration types and the exploitation types separately (each group sums to 1).
+     */
+    private static void writeAllTypesNormalized(Path file, List<Window> windows) throws IOException {
+        try (BufferedWriter writer = Files.newBufferedWriter(file)) {
+            writer.write("evaluation_end successful_exploration failed_exploration deceptive_exploration successful_rejection successful_exploitation unsuccessful_exploitation");
+            writer.newLine();
+            for (Window window : windows) {
+                writer.write(String.format(Locale.US, "%d %.12f %.12f %.12f %.12f %.12f %.12f",
+                        window.evaluationEnd(),
+                        window.shareOfClassified(window.successfulExploration),
+                        window.shareOfClassified(window.failedExploration),
+                        window.shareOfClassified(window.deceptiveExploration),
+                        window.shareOfClassified(window.successfulRejection),
+                        window.shareOfClassified(window.successfulExploitation),
+                        window.shareOfClassified(window.unsuccessfulExploitation)));
+                writer.newLine();
+            }
+        }
+    }
+
     private static void writeExplorationRatios(Path file, List<Window> windows) throws IOException {
         try (BufferedWriter writer = Files.newBufferedWriter(file)) {
             writer.write("evaluation_end failed_exploration successful_exploration deceptive_exploration successful_rejection");
@@ -201,6 +225,20 @@ final class EEWindowedSeries {
             writer.write("     '" + overviewData + "' using 1:5 with lines linewidth 2 lc rgb 'gray' title 'Unsuccessful exploitation', \\\n");
             writer.write(bestLines(bestData));
         }
+
+        // Same six types, but as shares of all evaluations in the window (XPL + XPT = 1).
+        String normalizedData = stem + "-window-all-types-normalized.dat";
+        try (BufferedWriter writer = Files.newBufferedWriter(seriesDir.resolve(stem + "-window-all-types-normalized.plt"))) {
+            writePlotHeader(writer, stem + "-window-all-types-normalized.png");
+            writer.write(bestAxisSettings());
+            writer.write("plot '" + normalizedData + "' using 1:6 with lines linewidth 2 lc rgb 'black' title 'SE_xpt', \\\n");
+            writer.write("     '" + normalizedData + "' using 1:7 with lines linewidth 2 lc rgb 'gray' title 'UE_xpt', \\\n");
+            writer.write("     '" + normalizedData + "' using 1:3 with lines linewidth 2 lc rgb 'blue' title 'FE_xpl', \\\n");
+            writer.write("     '" + normalizedData + "' using 1:2 with lines linewidth 2 lc rgb 'red' title 'SE_xpl', \\\n");
+            writer.write("     '" + normalizedData + "' using 1:4 with lines linewidth 2 lc rgb 'green' title 'DE_xpl', \\\n");
+            writer.write("     '" + normalizedData + "' using 1:5 with lines linewidth 2 lc rgb 'orange' title 'SR_xpl', \\\n");
+            writer.write(bestLines(bestData));
+        }
     }
 
     private static void writePlotHeader(BufferedWriter writer, String outputFile) throws IOException {
@@ -260,6 +298,11 @@ final class EEWindowedSeries {
         double successfulExploitationRatio() { return ratioOrZero(successfulExploitation, exploitationCount()); }
 
         double unsuccessfulExploitationRatio() { return ratioOrZero(unsuccessfulExploitation, exploitationCount()); }
+
+        double shareOfClassified(int count) {
+            int classified = explorationCount() + exploitationCount();
+            return classified == 0 ? 0.0 : (double) count / classified;
+        }
 
         private int explorationCount() {
             return successfulExploration + failedExploration + deceptiveExploration + successfulRejection;
