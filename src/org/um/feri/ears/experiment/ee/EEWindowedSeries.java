@@ -147,12 +147,12 @@ final class EEWindowedSeries {
             for (Window window : windows) {
                 writer.write(String.format(Locale.US, "%d %.12f %.12f %.12f %.12f %.12f %.12f",
                         window.evaluationEnd(),
-                        window.shareOfClassified(window.successfulExploration),
-                        window.shareOfClassified(window.failedExploration),
-                        window.shareOfClassified(window.deceptiveExploration),
-                        window.shareOfClassified(window.successfulRejection),
-                        window.shareOfClassified(window.successfulExploitation),
-                        window.shareOfClassified(window.unsuccessfulExploitation)));
+                        window.explorationShare(window.successfulExploration),
+                        window.explorationShare(window.failedExploration),
+                        window.explorationShare(window.deceptiveExploration),
+                        window.explorationShare(window.successfulRejection),
+                        window.exploitationShare(window.successfulExploitation),
+                        window.exploitationShare(window.unsuccessfulExploitation)));
                 writer.newLine();
             }
         }
@@ -251,12 +251,13 @@ final class EEWindowedSeries {
         try (BufferedWriter writer = Files.newBufferedWriter(seriesDir.resolve(stem + "-window-all-types.plt"))) {
             writePlotHeader(writer, stem + "-window-all-types.png");
             writer.write(bestAxisSettings());
-            writer.write("plot '" + explorationData + "' using 1:2 with lines linewidth 2 lc rgb 'blue' title 'Failed exploration', \\\n");
+            // Same fixed drawing order as window-all-types-normalized: UE_xpt, SE_xpt, SR_xpl, FE_xpl, SE_xpl, DE_xpl.
+            writer.write("plot '" + overviewData + "' using 1:5 with lines linewidth 2 lc rgb 'gray' title 'Unsuccessful exploitation', \\\n");
+            writer.write("     '" + overviewData + "' using 1:4 with lines linewidth 2 lc rgb 'black' title 'Successful exploitation', \\\n");
+            writer.write("     '" + explorationData + "' using 1:5 with lines linewidth 2 lc rgb 'orange' title 'Successful rejection', \\\n");
+            writer.write("     '" + explorationData + "' using 1:2 with lines linewidth 2 lc rgb 'blue' title 'Failed exploration', \\\n");
             writer.write("     '" + explorationData + "' using 1:3 with lines linewidth 2 lc rgb 'red' title 'Successful exploration', \\\n");
             writer.write("     '" + explorationData + "' using 1:4 with lines linewidth 2 lc rgb 'green' title 'Deceptive exploration', \\\n");
-            writer.write("     '" + explorationData + "' using 1:5 with lines linewidth 2 lc rgb 'orange' title 'Successful rejection', \\\n");
-            writer.write("     '" + overviewData + "' using 1:4 with lines linewidth 2 lc rgb 'black' title 'Successful exploitation', \\\n");
-            writer.write("     '" + overviewData + "' using 1:5 with lines linewidth 2 lc rgb 'gray' title 'Unsuccessful exploitation', \\\n");
             writer.write(bestLines(bestData));
         }
 
@@ -265,12 +266,14 @@ final class EEWindowedSeries {
         try (BufferedWriter writer = Files.newBufferedWriter(seriesDir.resolve(stem + "-window-all-types-normalized.plt"))) {
             writePlotHeader(writer, stem + "-window-all-types-normalized.png");
             writer.write(bestAxisSettings());
-            writer.write("plot '" + normalizedData + "' using 1:6 with lines linewidth 2 lc rgb 'black' title 'SE_xpt', \\\n");
-            writer.write("     '" + normalizedData + "' using 1:7 with lines linewidth 2 lc rgb 'gray' title 'UE_xpt', \\\n");
+            // Drawing order agreed with prof. Mernik: the usually most frequent types first, the rarest last (on top):
+            // UE_xpt, SE_xpt, then SR_xpl, FE_xpl, SE_xpl, DE_xpl. The order is fixed so plots stay comparable.
+            writer.write("plot '" + normalizedData + "' using 1:7 with lines linewidth 2 lc rgb 'gray' title 'UE_xpt', \\\n");
+            writer.write("     '" + normalizedData + "' using 1:6 with lines linewidth 2 lc rgb 'black' title 'SE_xpt', \\\n");
+            writer.write("     '" + normalizedData + "' using 1:5 with lines linewidth 2 lc rgb 'orange' title 'SR_xpl', \\\n");
             writer.write("     '" + normalizedData + "' using 1:3 with lines linewidth 2 lc rgb 'blue' title 'FE_xpl', \\\n");
             writer.write("     '" + normalizedData + "' using 1:2 with lines linewidth 2 lc rgb 'red' title 'SE_xpl', \\\n");
             writer.write("     '" + normalizedData + "' using 1:4 with lines linewidth 2 lc rgb 'green' title 'DE_xpl', \\\n");
-            writer.write("     '" + normalizedData + "' using 1:5 with lines linewidth 2 lc rgb 'orange' title 'SR_xpl', \\\n");
             writer.write(bestLines(bestData));
         }
 
@@ -347,9 +350,21 @@ final class EEWindowedSeries {
 
         double successfulRejectionRatio() { return ratio(successfulRejection, explorationCount()); }
 
-        double successfulExploitationRatio() { return ratioOrZero(successfulExploitation, exploitationCount()); }
+        // NaN (not drawn by gnuplot) when the window has no exploitation, the same as the exploration ratios
+        // when the window has no exploration: XPT = 0 must not be shown as SE_xpt = UE_xpt = 0.
+        double successfulExploitationRatio() { return ratio(successfulExploitation, exploitationCount()); }
 
-        double unsuccessfulExploitationRatio() { return ratioOrZero(unsuccessfulExploitation, exploitationCount()); }
+        double unsuccessfulExploitationRatio() { return ratio(unsuccessfulExploitation, exploitationCount()); }
+
+        /** Share of all classified evaluations, or NaN when the window has no exploration (XPL = 0). */
+        double explorationShare(int count) {
+            return explorationCount() == 0 ? Double.NaN : shareOfClassified(count);
+        }
+
+        /** Share of all classified evaluations, or NaN when the window has no exploitation (XPT = 0). */
+        double exploitationShare(int count) {
+            return exploitationCount() == 0 ? Double.NaN : shareOfClassified(count);
+        }
 
         double shareOfClassified(int count) {
             int classified = explorationCount() + exploitationCount();
@@ -368,8 +383,5 @@ final class EEWindowedSeries {
             return (double) numerator / denominator;
         }
 
-        private static double ratioOrZero(int numerator, int denominator) {
-            return denominator == 0 ? 0.0 : ratio(numerator, denominator);
-        }
     }
 }
