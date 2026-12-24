@@ -408,3 +408,36 @@ if (file('config.properties').exists()) {
 } else {
     logger.warn("WARNING: config.properties not found — attraction basin tasks not generated.")
 }
+
+// Prints the java commands behind an E/E task (e.g. runAndAnalyzeMdeEEExperiment) as one JSON line,
+// with the configuration from -PconfigFile. scripts/run_experiments.py --parallel N uses it to start
+// the experiments as plain java processes, so that several of them can run at once without several
+// Gradle builds competing for the same project.
+tasks.register('printEECommands') {
+    group = 'MDE experiments'
+    description = 'Print the java commands of -PeeTask=<task> as JSON (used by run_experiments.py --parallel).'
+    dependsOn 'classes'
+    doLast {
+        def taskName = findProperty('eeTask')
+        if (!taskName) {
+            throw new GradleException('printEECommands requires -PeeTask=<task name>')
+        }
+        def target = tasks.getByName(taskName.toString())
+        def execs = (target instanceof JavaExec ? [target]
+                : target.taskDependencies.getDependencies(target).findAll { it instanceof JavaExec })
+        // Run before analysis, as in the runAndAnalyze tasks.
+        execs = execs.sort { it.mainClass.get().endsWith('EEExperimentRunner') ? 0 : 1 }
+        if (execs.isEmpty()) {
+            throw new GradleException("${taskName} has no java steps (does it require mde.run=all?)")
+        }
+        def commands = execs.collect { exec ->
+            [java: exec.javaLauncher.get().executablePath.asFile.absolutePath,
+             jvmArgs: (exec.jvmArgs ?: []).collect { it.toString() },
+             mainClass: exec.mainClass.get(),
+             args: exec.args.collect { it.toString() }]
+        }
+        println 'EE_COMMANDS ' + groovy.json.JsonOutput.toJson([
+                classpath: sourceSets.main.runtimeClasspath.files.collect { it.absolutePath },
+                commands : commands])
+    }
+}

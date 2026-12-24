@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the MDE / baseline E/E experiments one by one.
+"""Run the MDE / baseline E/E experiments, one by one or several at once (--parallel N).
 
 Specification: "navodila_za_skripto.md" (IRD 2 folder).
 
@@ -11,7 +11,14 @@ For every selected experiment the script
      once each archive has been verified,
   5. writes DONE into the experiment folder and a line into done.csv.
 
-Experiments run sequentially. Finished experiments (DONE present) are skipped.
+Without --parallel the experiments run one by one through Gradle (step 2 above).
+With --parallel N the project is compiled once, Gradle only prints the java commands of each
+experiment (task printEECommands), and N experiments run at the same time as plain java processes
+with -Xmx from --memory (default 3g). The peak memory of each java process goes into run.log.
+While experiments run, the computer is kept awake (macOS: caffeinate, Windows:
+SetThreadExecutionState); use --allow-sleep to turn this off.
+Ctrl+C stops all running experiments; they have no DONE and start again from scratch next time.
+Finished experiments (DONE present) are skipped.
 Only the Python 3 standard library is used; works on macOS, Linux and Windows.
 
 Examples
@@ -19,18 +26,26 @@ Examples
   python scripts/run_experiments.py --ids M1-M12,P3    # run selected experiments
   python scripts/run_experiments.py --next 10          # run the next 10 unfinished experiments
   python scripts/run_experiments.py --next 5 --problem Ackley --algorithm MDE
+  python scripts/run_experiments.py --ids M1-M60 --parallel 3            # 3 at once
+  python scripts/run_experiments.py --ids M1-M60 --parallel 3 --memory 4g
 """
 
 import argparse
+import concurrent.futures
+import contextlib
 import csv
 import datetime
 import gzip
 import hashlib
 import itertools
+import json
+import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -65,6 +80,24 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 EARS_DIR = SCRIPT_DIR.parent
 EXPERIMENTS_CSV = SCRIPT_DIR / "experiments.csv"
 CSV_FIELDS = ["id", "algorithm", "problem", "k", "q", "steps", "start_fe", "task", "name"]
+FREE_GB_PER_EXPERIMENT = 3                 # disk space warning threshold per running experiment
+
+# Shared state for --parallel: console output, done.csv, the Gradle calls and the running processes.
+PRINT_LOCK = threading.Lock()
+DONE_CSV_LOCK = threading.Lock()
+GRADLE_LOCK = threading.Lock()
+PROCESSES_LOCK = threading.Lock()
+PROCESSES = set()
+STOP = threading.Event()                   # set by Ctrl+C: no new steps, running processes are killed
+
+
+def say(message):
+    with PRINT_LOCK:
+        print(message, flush=True)
+
+
+class Interrupted(Exception):
+    pass
 
 
 # ---------------------------------------------------------------------------
@@ -165,16 +198,116 @@ def write_config(exp, exp_dir, evaluations_override):
 
 
 def run_logged(cmd, cwd, log):
+    """Run cmd with output into log. Returns (exit code, peak memory in bytes or None)."""
+    if STOP.is_set():
+        raise Interrupted()
     log.write(f"\n$ {' '.join(str(c) for c in cmd)}   (in {cwd})\n")
     log.flush()
-    return subprocess.run([str(c) for c in cmd], cwd=str(cwd), stdout=log,
-                          stderr=subprocess.STDOUT).returncode
+    proc = subprocess.Popen([str(c) for c in cmd], cwd=str(cwd), stdout=log, stderr=subprocess.STDOUT)
+    with PROCESSES_LOCK:
+        PROCESSES.add(proc)
+    try:
+        rc, peak = wait_with_peak_memory(proc)
+    finally:
+        with PROCESSES_LOCK:
+            PROCESSES.discard(proc)
+    if STOP.is_set():
+        raise Interrupted()
+    return rc, peak
+
+
+def wait_with_peak_memory(proc):
+    """Wait for proc; also return its peak resident memory in bytes (None if unknown)."""
+    if hasattr(os, "wait4"):  # macOS, Linux
+        while True:
+            try:
+                _, status, usage = os.wait4(proc.pid, 0)
+                break
+            except InterruptedError:
+                continue
+            except ChildProcessError:  # already reaped
+                return proc.wait(), None
+        proc.returncode = os.waitstatus_to_exitcode(status)
+        scale = 1 if platform.system() == "Darwin" else 1024  # ru_maxrss: bytes on macOS, KiB on Linux
+        return proc.returncode, usage.ru_maxrss * scale
+    rc = proc.wait()
+    return rc, windows_peak_memory(proc)
+
+
+def windows_peak_memory(proc):
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class Counters(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                        ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                        ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
+
+        counters = Counters()
+        counters.cb = ctypes.sizeof(Counters)
+        get_info = ctypes.windll.kernel32.K32GetProcessMemoryInfo
+        get_info.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
+        if get_info(int(proc._handle), ctypes.byref(counters), counters.cb):
+            return counters.PeakWorkingSetSize
+    except Exception:  # noqa: BLE001 - memory report is optional
+        pass
+    return None
+
+
+def gb(n):
+    return "?" if n is None else f"{n / 1e9:.2f} GB"
+
+
+def stop_all_processes():
+    STOP.set()
+    with PROCESSES_LOCK:
+        procs = list(PROCESSES)
+    for p in procs:
+        with contextlib.suppress(Exception):
+            p.terminate()
+    deadline = time.time() + 10
+    for p in procs:
+        with contextlib.suppress(Exception):
+            p.wait(timeout=max(0.1, deadline - time.time()))
+        if p.poll() is None:
+            with contextlib.suppress(Exception):
+                p.kill()
+
+
+@contextlib.contextmanager
+def keep_awake(enabled):
+    """Keep the computer from sleeping while experiments run (the display may still turn off)."""
+    if not enabled:
+        yield
+        return
+    system = platform.system()
+    if system == "Darwin" and shutil.which("caffeinate"):
+        # -i: no idle sleep; -w: caffeinate also ends by itself if this script dies.
+        proc = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+        try:
+            yield
+        finally:
+            proc.terminate()
+    elif system == "Windows":
+        import ctypes
+        es_continuous, es_system_required = 0x80000000, 0x00000001
+        ctypes.windll.kernel32.SetThreadExecutionState(es_continuous | es_system_required)
+        try:
+            yield
+        finally:
+            ctypes.windll.kernel32.SetThreadExecutionState(es_continuous)
+    else:
+        yield
 
 
 def run_gnuplot(analysis_dir, log):
     plts = sorted(analysis_dir.rglob("*.plt"))
     for plt in plts:
-        if run_logged(["gnuplot", plt.name], plt.parent, log) != 0:
+        if run_logged(["gnuplot", plt.name], plt.parent, log)[0] != 0:
             raise RuntimeError(f"gnuplot failed for {plt}")
     return len(plts)
 
@@ -201,15 +334,48 @@ def gzip_and_verify(path):
 def compress_outputs(exp_dir):
     files = sorted((exp_dir / "History").glob("*.csv")) + sorted((exp_dir / "Analysis").rglob("*.dat"))
     for f in files:
+        if STOP.is_set():
+            raise Interrupted()
         gzip_and_verify(f)
     return len(files)
+
+
+def java_commands(exp, config, exp_dir, gradlew, memory, log):
+    """Ask Gradle for the java commands of this experiment and write one @argfile per command."""
+    with GRADLE_LOCK:  # one Gradle at a time; -x classes: compiled once in main(), never again
+        cmd = [gradlew, "-q", "--console=plain", "printEECommands", "-x", "classes",
+               f"-PeeTask={exp['task']}", f"-PconfigFile={config}"]
+        log.write(f"\n$ {' '.join(str(c) for c in cmd)}   (in {EARS_DIR})\n")
+        log.flush()
+        out = subprocess.run([str(c) for c in cmd], cwd=str(EARS_DIR), capture_output=True, text=True)
+    lines = [ln for ln in out.stdout.splitlines() if ln.startswith("EE_COMMANDS ")]
+    if out.returncode != 0 or not lines:
+        log.write(out.stdout + out.stderr)
+        raise RuntimeError(f"printEECommands failed (exit code {out.returncode})")
+    spec = json.loads(lines[-1][len("EE_COMMANDS "):])
+    classpath = os.pathsep.join(Path(p).as_posix() for p in spec["classpath"])
+    commands = []
+    for i, c in enumerate(spec["commands"], 1):
+        # An argument file avoids the Windows command line length limit (long classpath).
+        argfile = exp_dir / f"java-{i}.args"
+        words = [f"-Xmx{memory}", *c["jvmArgs"], "-cp", classpath, c["mainClass"], *c["args"]]
+        argfile.write_text("\n".join(java_quote(w) for w in words) + "\n", encoding="utf-8")
+        commands.append([c["java"], f"@{argfile.as_posix()}"])
+    return commands
+
+
+def java_quote(word):
+    """Quote one word for a java @argfile (backslash is an escape character there)."""
+    return '"' + word.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def run_experiment(exp, root, gradlew, args):
     exp_dir = root / exp["name"]
     if (exp_dir / "DONE").exists():
-        print(f"[{exp['id']}] already done, skipping")
+        say(f"[{exp['id']}] already done, skipping")
         return "skipped"
+    if STOP.is_set():
+        return "interrupted"
 
     # Start (or restart after an interruption) from clean History/Analysis folders.
     for sub in ("History", "Analysis"):
@@ -217,24 +383,36 @@ def run_experiment(exp, root, gradlew, args):
         (exp_dir / sub).mkdir(parents=True, exist_ok=True)
 
     free_gb = shutil.disk_usage(exp_dir).free / 1e9
-    if free_gb < 3:
-        print(f"[{exp['id']}] WARNING: only {free_gb:.1f} GB free on disk")
+    if free_gb < FREE_GB_PER_EXPERIMENT * (args.parallel or 1):
+        say(f"[{exp['id']}] WARNING: only {free_gb:.1f} GB free on disk")
 
     config = write_config(exp, exp_dir, args.evaluations)
     started = time.time()
-    print(f"[{exp['id']}] {exp['name']}: {exp['task']} ...", flush=True)
+    say(f"[{exp['id']}] {exp['name']}: {exp['task']} ...")
+    peaks = []
     with (exp_dir / "run.log").open("a", encoding="utf-8") as log:
         log.write(f"=== {exp['id']} {exp['name']} {datetime.datetime.now().isoformat(timespec='seconds')} ===\n")
         try:
-            rc = run_logged([gradlew, exp["task"], f"-PconfigFile={config}", "--console=plain"],
-                            EARS_DIR, log)
-            if rc != 0:
-                raise RuntimeError(f"Gradle exited with code {rc}")
+            if args.parallel:
+                for cmd in java_commands(exp, config, exp_dir, gradlew, args.memory, log):
+                    rc, peak = run_logged(cmd, EARS_DIR, log)
+                    peaks.append(peak)
+                    log.write(f"\nPeak memory: {gb(peak)} (-Xmx{args.memory})\n")
+                    if rc != 0:
+                        raise RuntimeError(f"java exited with code {rc}")
+            else:
+                rc, _ = run_logged([gradlew, exp["task"], f"-PconfigFile={config}", "--console=plain"],
+                                   EARS_DIR, log)
+                if rc != 0:
+                    raise RuntimeError(f"Gradle exited with code {rc}")
             plots = 0 if args.no_gnuplot else run_gnuplot(exp_dir / "Analysis", log)
             compressed = compress_outputs(exp_dir)
+        except Interrupted:
+            log.write("\nINTERRUPTED (Ctrl+C)\n")
+            return "interrupted"
         except Exception as e:  # noqa: BLE001 - report and continue with the next experiment
             log.write(f"\nFAILED: {e}\n")
-            print(f"[{exp['id']}] FAILED: {e} (see {exp_dir / 'run.log'})")
+            say(f"[{exp['id']}] FAILED: {e} (see {exp_dir / 'run.log'})")
             return "failed"
         minutes = (time.time() - started) / 60
         log.write(f"\nOK: {plots} plots, {compressed} files compressed, {minutes:.1f} min\n")
@@ -242,13 +420,15 @@ def run_experiment(exp, root, gradlew, args):
     finished = datetime.datetime.now().isoformat(timespec="seconds")
     (exp_dir / "DONE").write_text(f"{finished}\n{platform.node()}\n", encoding="utf-8")
     done_csv = root / "done.csv"
-    new_file = not done_csv.exists()
-    with done_csv.open("a", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        if new_file:
-            writer.writerow(["id", "name", "finished", "computer", "minutes"])
-        writer.writerow([exp["id"], exp["name"], finished, platform.node(), f"{minutes:.1f}"])
-    print(f"[{exp['id']}] done in {minutes:.1f} min ({plots} plots, {compressed} files compressed)")
+    with DONE_CSV_LOCK:
+        new_file = not done_csv.exists()
+        with done_csv.open("a", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            if new_file:
+                writer.writerow(["id", "name", "finished", "computer", "minutes"])
+            writer.writerow([exp["id"], exp["name"], finished, platform.node(), f"{minutes:.1f}"])
+    memory = f", peak memory {' / '.join(gb(p) for p in peaks)}" if peaks else ""
+    say(f"[{exp['id']}] done in {minutes:.1f} min ({plots} plots, {compressed} files compressed{memory})")
     return "done"
 
 
@@ -256,7 +436,7 @@ def run_experiment(exp, root, gradlew, args):
 # Main
 # ---------------------------------------------------------------------------
 def main():
-    parser = argparse.ArgumentParser(description="Run MDE / baseline E/E experiments one by one.")
+    parser = argparse.ArgumentParser(description="Run MDE / baseline E/E experiments.")
     sel = parser.add_argument_group("selection (without any of these the experiments are only listed)")
     sel.add_argument("--ids", help="ids or ranges from experiments.csv, e.g. M1-M12,P3")
     sel.add_argument("--next", type=int, metavar="N", help="run the next N unfinished experiments")
@@ -265,8 +445,20 @@ def main():
     parser.add_argument("--root", help="results folder (default: %s)" %
                         ", ".join(f"{k}: {v}" for k, v in DEFAULT_ROOTS.items()))
     parser.add_argument("--no-gnuplot", action="store_true", help="skip gnuplot")
+    parser.add_argument("--parallel", type=int, metavar="N",
+                        help="run N experiments at once as plain java processes (compiled once)")
+    parser.add_argument("--memory", default="3g", metavar="SIZE",
+                        help="java -Xmx per experiment with --parallel (default: 3g)")
+    parser.add_argument("--allow-sleep", action="store_true",
+                        help="do not keep the computer awake while experiments run")
     parser.add_argument("--evaluations", type=int, help=argparse.SUPPRESS)  # quick tests only
     args = parser.parse_args()
+    if args.parallel is not None and args.parallel < 1:
+        parser.error("--parallel must be at least 1")
+    if not re.fullmatch(r"[1-9][0-9]*[mMgG]", args.memory):
+        parser.error("--memory must look like 3g or 3072m")
+    if args.memory != "3g" and not args.parallel:
+        parser.error("--memory works only with --parallel")
 
     root = Path(args.root or DEFAULT_ROOTS.get(platform.system(), str(Path.home() / "TestEARS")))
     experiments = load_experiments()
@@ -298,17 +490,62 @@ def main():
     gradlew = EARS_DIR / ("gradlew.bat" if platform.system() == "Windows" else "gradlew")
     root.mkdir(parents=True, exist_ok=True)
 
-    print(f"Running {len(selected)} experiment(s) into {root}")
-    results = {"done": [], "failed": [], "skipped": []}
-    for exp in selected:
-        results[run_experiment(exp, root, gradlew, args)].append(exp["id"])
+    results = {"done": [], "failed": [], "skipped": [], "interrupted": []}
+    with keep_awake(not args.allow_sleep):
+        if args.parallel:
+            run_parallel(selected, root, gradlew, args, results)
+        else:
+            print(f"Running {len(selected)} experiment(s) into {root}")
+            try:
+                for exp in selected:
+                    results[run_experiment(exp, root, gradlew, args)].append(exp["id"])
+            except KeyboardInterrupt:
+                stop_all_processes()
+                print("\nInterrupted (Ctrl+C).")
 
+    done_ids = set(results["done"]) | set(results["failed"]) | set(results["skipped"])
+    results["interrupted"] = [e["id"] for e in selected if e["id"] not in done_ids]
     print("\nSummary")
-    for status in ("done", "skipped", "failed"):
-        print(f"  {status:8} {len(results[status]):3}  {', '.join(results[status])}")
+    for status in ("done", "skipped", "failed", "interrupted"):
+        if results[status] or status != "interrupted":
+            print(f"  {status:11} {len(results[status]):3}  {', '.join(results[status])}")
     if results["done"]:
         print(f"\nMark in Excel (Pognano = Da): {', '.join(results['done'])}")
-    sys.exit(1 if results["failed"] else 0)
+    sys.exit(1 if results["failed"] or results["interrupted"] else 0)
+
+
+def run_parallel(selected, root, gradlew, args, results):
+    print(f"Compiling once ({gradlew.name} classes) ...", flush=True)
+    if subprocess.run([str(gradlew), "classes", "-q", "--console=plain"], cwd=str(EARS_DIR)).returncode != 0:
+        raise SystemExit("Compilation failed")
+    free_gb = shutil.disk_usage(root).free / 1e9
+    if free_gb < FREE_GB_PER_EXPERIMENT * args.parallel:
+        print(f"WARNING: only {free_gb:.1f} GB free on disk for {args.parallel} experiments at once")
+    print(f"Running {len(selected)} experiment(s) into {root}, {args.parallel} at once, -Xmx{args.memory}")
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=args.parallel)
+    futures = {pool.submit(run_experiment, exp, root, gradlew, args): exp for exp in selected}
+    try:
+        pending = set(futures)
+        while pending:
+            # Short timeout: on Windows, Ctrl+C is only noticed when the wait returns.
+            finished, pending = concurrent.futures.wait(pending, timeout=1)
+            for f in finished:
+                status = f.result() if not f.exception() else "failed"
+                if status != "interrupted":
+                    results[status].append(futures[f]["id"])
+    except KeyboardInterrupt:
+        print("\nCtrl+C: stopping all running experiments ...", flush=True)
+        stop_all_processes()
+        pool.shutdown(wait=True, cancel_futures=True)
+        for f, exp in futures.items():
+            if f.done() and not f.cancelled() and not f.exception() and f.result() in ("done", "failed", "skipped"):
+                if exp["id"] not in results[f.result()]:
+                    results[f.result()].append(exp["id"])
+        return
+    pool.shutdown(wait=True)
+    order = {e["id"]: i for i, e in enumerate(selected)}
+    for status in results:
+        results[status].sort(key=order.get)
 
 
 if __name__ == "__main__":
