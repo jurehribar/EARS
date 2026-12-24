@@ -17,6 +17,10 @@ experiment (task printEECommands), and N experiments run at the same time as pla
 with -Xmx from --memory (default 3g). The peak memory of each java process goes into run.log.
 While experiments run, the computer is kept awake (macOS: caffeinate, Windows:
 SetThreadExecutionState); use --allow-sleep to turn this off.
+With --jar EARS.jar the script needs neither Gradle nor the repository: it builds the same java
+commands itself (see jar_commands) and runs them from the jar (one at a time, or N with --parallel).
+For a computer without the repository, copy one folder with the jar, this script, experiments.csv
+and config.properties (see navodila_skripta.md).
 Ctrl+C stops all running experiments; they have no DONE and start again from scratch next time.
 Finished experiments (DONE present) are skipped.
 Only the Python 3 standard library is used; works on macOS, Linux and Windows.
@@ -28,6 +32,7 @@ Examples
   python scripts/run_experiments.py --next 5 --problem Ackley --algorithm MDE
   python scripts/run_experiments.py --ids M1-M60 --parallel 3            # 3 at once
   python scripts/run_experiments.py --ids M1-M60 --parallel 3 --memory 4g
+  python run_experiments.py --jar EARS.jar --ids M61-M80 --parallel 5    # without Gradle
 """
 
 import argparse
@@ -78,6 +83,14 @@ DEFAULT_ROOTS = {"Windows": "C:/dev/TestEARS", "Darwin": "/Users/jurehribar/Dev/
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 EARS_DIR = SCRIPT_DIR.parent
+
+
+def base_config_file():
+    """EARS/config.properties in the repository, or config.properties next to this script (--jar package)."""
+    for candidate in (EARS_DIR / "config.properties", SCRIPT_DIR / "config.properties"):
+        if candidate.exists():
+            return candidate
+    raise SystemExit(f"config.properties not found in {EARS_DIR} or {SCRIPT_DIR}")
 EXPERIMENTS_CSV = SCRIPT_DIR / "experiments.csv"
 CSV_FIELDS = ["id", "algorithm", "problem", "k", "q", "steps", "start_fe", "task", "name"]
 FREE_GB_PER_EXPERIMENT = 3                 # disk space warning threshold per running experiment
@@ -178,7 +191,7 @@ def write_config(exp, exp_dir, evaluations_override):
         values["mde.evaluations"] = str(evaluations_override)
 
     lines, seen = [], set()
-    for line in (EARS_DIR / "config.properties").read_text(encoding="utf-8").splitlines():
+    for line in base_config_file().read_text(encoding="utf-8").splitlines():
         key = line.split("=", 1)[0].strip()
         if "=" in line and not line.lstrip().startswith("#") and key in values:
             lines.append(f"{key}={values[key]}")
@@ -354,14 +367,98 @@ def java_commands(exp, config, exp_dir, gradlew, memory, log):
         raise RuntimeError(f"printEECommands failed (exit code {out.returncode})")
     spec = json.loads(lines[-1][len("EE_COMMANDS "):])
     classpath = os.pathsep.join(Path(p).as_posix() for p in spec["classpath"])
-    commands = []
-    for i, c in enumerate(spec["commands"], 1):
+    commands = [(c["mainClass"], c["jvmArgs"], c["args"]) for c in spec["commands"]]
+    java = spec["commands"][0]["java"]
+    return write_argfiles(exp_dir, memory, classpath, commands, java)
+
+
+# Without Gradle (--jar): the same java commands as the tasks in build.gradle, built from the
+# experiment's config.properties. Keep in step with build.gradle (defaults included); the commands can
+# be compared with Gradle's: gradlew -q printEECommands -PeeTask=<task> -PconfigFile=<config>.
+RUNNER = "org.um.feri.ears.experiment.ee.EEExperimentRunner"
+ANALYZER = "org.um.feri.ears.experiment.ee.EEAnalysisRunner"
+BASELINE_LABELS = {
+    "runAndAnalyzeJadeEEExperiment": "JADEOldNew",
+    "runAndAnalyzeLshadeEEExperiment": "LSHADEOldNew",
+    "runAndAnalyzeJDElscopEEExperiment": "jDElscopOldNew",
+}
+
+
+def read_properties(path):
+    props = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith(("#", "!")) and "=" in line:
+            key, value = line.split("=", 1)
+            props[key.strip()] = value.strip()
+    return props
+
+
+def jar_commands(task, config):
+    """[(main class, args), ...] for one runAndAnalyze task, as build.gradle would run them."""
+    p = read_properties(config)
+
+    def get(key, default):
+        return p.get(key, default).strip()
+
+    strategy = get("mde.strategy", "rand")
+    if strategy.lower() in ("best", "mde-best-1-bin"):
+        mde, de = "MDE-best-1-bin", "DE-best-1-binOldNew"
+    elif strategy.lower() in ("rand", "mde-rand-1-bin"):
+        mde, de = "MDE-rand-1-bin", "DE-rand-1-binOldNew"
+    else:
+        raise RuntimeError(f"Unsupported mde.strategy '{strategy}'. Use rand or best.")
+    history = get("mde.historyDir", "History/MDE")
+    analysis = get("mde.analysisDir", "EEAnalysis/MDE")
+    problem = get("mde.problem", "Rastrigin")
+    dimension = get("mde.dimension", "10")
+    population = get("mde.population", "30")
+    evaluations = get("mde.evaluations", "20000")
+    run = get("mde.run", "all")
+    elite = get("mde.eliteSize", "1")
+    frequency = get("mde.localSearchFrequency", "1")
+    start_fe = get("mde.localSearchStartFE", "0")
+    steps = get("mde.localSearchSteps", "10")
+    f, cr = get("mde.F", "0.5"), get("mde.CR", "0.9")
+    if run.lower() != "all":
+        raise RuntimeError(f"{task} requires mde.run=all")
+
+    common = [problem, dimension, population, evaluations, "K"]
+    if task == "runAndAnalyzeMdeEEExperiment":
+        return [(RUNNER, [mde, history, *common, run, elite, frequency, f, cr, start_fe, steps]),
+                (ANALYZER, [mde, history, analysis, *common, elite, frequency, f, cr, start_fe, steps])]
+    if task == "runAndAnalyzeDeEEExperiment":
+        return [(RUNNER, [de, history, *common, run, elite, frequency, f, cr]),
+                (ANALYZER, [de, history, f"{analysis}/{de}", *common])]
+    if task in BASELINE_LABELS:
+        label = BASELINE_LABELS[task]
+        return [(RUNNER, [label, history, *common, run]),
+                (ANALYZER, [label, history, f"{analysis}/{label}", *common])]
+    raise RuntimeError(f"Unknown task {task}")
+
+
+def java_executable():
+    java_home = os.environ.get("JAVA_HOME")
+    if java_home:
+        exe = Path(java_home) / "bin" / ("java.exe" if platform.system() == "Windows" else "java")
+        if exe.exists():
+            return str(exe)
+    found = shutil.which("java")
+    if not found:
+        raise SystemExit("java was not found (install Java 17 or newer, or set JAVA_HOME)")
+    return found
+
+
+def write_argfiles(exp_dir, memory, classpath, commands, java):
+    """One @argfile per command; returns the java commands."""
+    result = []
+    for i, (main_class, jvm_args, args) in enumerate(commands, 1):
         # An argument file avoids the Windows command line length limit (long classpath).
         argfile = exp_dir / f"java-{i}.args"
-        words = [f"-Xmx{memory}", *c["jvmArgs"], "-cp", classpath, c["mainClass"], *c["args"]]
+        words = [f"-Xmx{memory}", *jvm_args, "-cp", classpath, main_class, *args]
         argfile.write_text("\n".join(java_quote(w) for w in words) + "\n", encoding="utf-8")
-        commands.append([c["java"], f"@{argfile.as_posix()}"])
-    return commands
+        result.append([java, f"@{argfile.as_posix()}"])
+    return result
 
 
 def java_quote(word):
@@ -394,8 +491,13 @@ def run_experiment(exp, root, gradlew, args):
         log.write(f"=== {exp['id']} {exp['name']} {datetime.datetime.now().isoformat(timespec='seconds')} ===\n")
         try:
             if args.parallel:
-                for cmd in java_commands(exp, config, exp_dir, gradlew, args.memory, log):
-                    rc, peak = run_logged(cmd, EARS_DIR, log)
+                if args.jar:
+                    commands = [(main, [], a) for main, a in jar_commands(exp["task"], config)]
+                    java_cmds = write_argfiles(exp_dir, args.memory, args.jar.as_posix(), commands, args.java)
+                else:
+                    java_cmds = java_commands(exp, config, exp_dir, gradlew, args.memory, log)
+                for cmd in java_cmds:
+                    rc, peak = run_logged(cmd, exp_dir if args.jar else EARS_DIR, log)
                     peaks.append(peak)
                     log.write(f"\nPeak memory: {gb(peak)} (-Xmx{args.memory})\n")
                     if rc != 0:
@@ -448,7 +550,9 @@ def main():
     parser.add_argument("--parallel", type=int, metavar="N",
                         help="run N experiments at once as plain java processes (compiled once)")
     parser.add_argument("--memory", default="3g", metavar="SIZE",
-                        help="java -Xmx per experiment with --parallel (default: 3g)")
+                        help="java -Xmx per experiment with --parallel or --jar (default: 3g)")
+    parser.add_argument("--jar", metavar="EARS.jar",
+                        help="run from this jar (built with gradlew jar), without Gradle and the repository")
     parser.add_argument("--allow-sleep", action="store_true",
                         help="do not keep the computer awake while experiments run")
     parser.add_argument("--evaluations", type=int, help=argparse.SUPPRESS)  # quick tests only
@@ -457,8 +561,13 @@ def main():
         parser.error("--parallel must be at least 1")
     if not re.fullmatch(r"[1-9][0-9]*[mMgG]", args.memory):
         parser.error("--memory must look like 3g or 3072m")
-    if args.memory != "3g" and not args.parallel:
-        parser.error("--memory works only with --parallel")
+    if args.memory != "3g" and not (args.parallel or args.jar):
+        parser.error("--memory works only with --parallel or --jar")
+    if args.jar:
+        args.jar = Path(args.jar).resolve()
+        if not args.jar.is_file():
+            parser.error(f"--jar: {args.jar} does not exist")
+        args.parallel = args.parallel or 1   # the java path; 1 = one experiment at a time
 
     root = Path(args.root or DEFAULT_ROOTS.get(platform.system(), str(Path.home() / "TestEARS")))
     experiments = load_experiments()
@@ -489,6 +598,7 @@ def main():
         raise SystemExit("gnuplot was not found in PATH (install it or use --no-gnuplot)")
     gradlew = EARS_DIR / ("gradlew.bat" if platform.system() == "Windows" else "gradlew")
     root.mkdir(parents=True, exist_ok=True)
+    args.java = java_executable() if args.jar else None
 
     results = {"done": [], "failed": [], "skipped": [], "interrupted": []}
     with keep_awake(not args.allow_sleep):
@@ -515,9 +625,13 @@ def main():
 
 
 def run_parallel(selected, root, gradlew, args, results):
-    print(f"Compiling once ({gradlew.name} classes) ...", flush=True)
-    if subprocess.run([str(gradlew), "classes", "-q", "--console=plain"], cwd=str(EARS_DIR)).returncode != 0:
-        raise SystemExit("Compilation failed")
+    if args.jar:
+        print(f"Using {args.jar} and {args.java} (no Gradle)", flush=True)
+    else:
+        print(f"Compiling once ({gradlew.name} classes) ...", flush=True)
+        if subprocess.run([str(gradlew), "classes", "-q", "--console=plain"],
+                          cwd=str(EARS_DIR)).returncode != 0:
+            raise SystemExit("Compilation failed")
     free_gb = shutil.disk_usage(root).free / 1e9
     if free_gb < FREE_GB_PER_EXPERIMENT * args.parallel:
         print(f"WARNING: only {free_gb:.1f} GB free on disk for {args.parallel} experiments at once")
