@@ -144,15 +144,33 @@ final class EEWindowedSeries {
         try (BufferedWriter writer = Files.newBufferedWriter(file)) {
             writer.write("evaluation_end successful_exploration failed_exploration deceptive_exploration successful_rejection successful_exploitation unsuccessful_exploitation");
             writer.newLine();
-            for (Window window : windows) {
+            // A group's lines are drawn only between its first and last non-empty window. Inside that range a
+            // window without the group is a true 0 (0 / all evaluations); outside it the values are NaN, so
+            // no line is drawn at 0 after the group has disappeared (e.g. after the last exploration).
+            // Using NaN inside the range would hide isolated non-empty windows (gnuplot needs two neighbours).
+            int firstXpl = -1, lastXpl = -1, firstXpt = -1, lastXpt = -1;
+            for (int i = 0; i < windows.size(); i++) {
+                if (windows.get(i).explorationCount() > 0) {
+                    if (firstXpl < 0) firstXpl = i;
+                    lastXpl = i;
+                }
+                if (windows.get(i).exploitationCount() > 0) {
+                    if (firstXpt < 0) firstXpt = i;
+                    lastXpt = i;
+                }
+            }
+            for (int i = 0; i < windows.size(); i++) {
+                Window window = windows.get(i);
+                boolean xpl = firstXpl >= 0 && i >= firstXpl && i <= lastXpl;
+                boolean xpt = firstXpt >= 0 && i >= firstXpt && i <= lastXpt;
                 writer.write(String.format(Locale.US, "%d %.12f %.12f %.12f %.12f %.12f %.12f",
                         window.evaluationEnd(),
-                        window.explorationShare(window.successfulExploration),
-                        window.explorationShare(window.failedExploration),
-                        window.explorationShare(window.deceptiveExploration),
-                        window.explorationShare(window.successfulRejection),
-                        window.exploitationShare(window.successfulExploitation),
-                        window.exploitationShare(window.unsuccessfulExploitation)));
+                        xpl ? window.shareOfClassified(window.successfulExploration) : Double.NaN,
+                        xpl ? window.shareOfClassified(window.failedExploration) : Double.NaN,
+                        xpl ? window.shareOfClassified(window.deceptiveExploration) : Double.NaN,
+                        xpl ? window.shareOfClassified(window.successfulRejection) : Double.NaN,
+                        xpt ? window.shareOfClassified(window.successfulExploitation) : Double.NaN,
+                        xpt ? window.shareOfClassified(window.unsuccessfulExploitation) : Double.NaN));
                 writer.newLine();
             }
         }
@@ -356,26 +374,16 @@ final class EEWindowedSeries {
 
         double unsuccessfulExploitationRatio() { return ratio(unsuccessfulExploitation, exploitationCount()); }
 
-        /** Share of all classified evaluations, or NaN when the window has no exploration (XPL = 0). */
-        double explorationShare(int count) {
-            return explorationCount() == 0 ? Double.NaN : shareOfClassified(count);
-        }
-
-        /** Share of all classified evaluations, or NaN when the window has no exploitation (XPT = 0). */
-        double exploitationShare(int count) {
-            return exploitationCount() == 0 ? Double.NaN : shareOfClassified(count);
-        }
-
         double shareOfClassified(int count) {
             int classified = explorationCount() + exploitationCount();
             return classified == 0 ? 0.0 : (double) count / classified;
         }
 
-        private int explorationCount() {
+        int explorationCount() {
             return successfulExploration + failedExploration + deceptiveExploration + successfulRejection;
         }
 
-        private int exploitationCount() {
+        int exploitationCount() {
             return successfulExploitation + unsuccessfulExploitation;
         }
 
