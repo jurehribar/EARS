@@ -5,6 +5,8 @@ import org.um.feri.ears.problems.StopCriterionException;
 import org.um.feri.ears.problems.Task;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 /**
  * Gradient Descent local search using numerical central-difference approximation
  * with backtracking line search (Armijo condition).
@@ -15,8 +17,11 @@ import java.util.Collections;
  *   - Start with initialStepSize as the candidate step length.
  *   - Halve the step (up to maxBacktrackSteps times) until the Armijo
  *     sufficient-decrease condition is satisfied:
- *       f(x - alpha * grad) <= f(x) - c1 * alpha * ||grad||^2
- *   - If no step satisfies the condition, skip the step (gradient is not useful here).
+ *       f(x_new) <= f(x) - c1 * grad^T (x - x_new),  x_new = clamp(x - alpha * grad)
+ *     (equal to c1 * alpha * ||grad||^2 when no bound is active)
+ *   - If no step satisfies the condition, stop: the search is deterministic, so another
+ *     attempt from the same point would repeat exactly the same evaluations. The point is
+ *     remembered and improve() returns it at once, without evaluations, until reset().
  *
  * Partial derivative for dimension i is estimated as:
  *   df/dx_i = ( f(x + eps*e_i) - f(x - eps*e_i) ) / (2*eps)
@@ -32,6 +37,9 @@ public class GradientDescentLocalSearch implements LocalSearch {
     private final double initialStepSize;
     private final int maxSteps;
     private final int maxBacktrackSteps;
+    /** Solutions (by identity) from which no further step is possible; cleared by reset(). */
+    private final Set<NumberSolution<Double>> stalled =
+            Collections.newSetFromMap(new IdentityHashMap<>());
     /**
      * Default: initialStepSize = 1.0, maxSteps = 10, maxBacktrackSteps = 20.
      * Starting step of 1.0 lets the line search find the right scale automatically.
@@ -59,6 +67,10 @@ public class GradientDescentLocalSearch implements LocalSearch {
         this(learningRate, maxSteps, 20);
     }
     @Override
+    public void reset() {
+        stalled.clear();
+    }
+    @Override
     public NumberSolution<Double> improve(NumberSolution<Double> solution,
                                           Task<NumberSolution<Double>, DoubleProblem> task)
             throws StopCriterionException {
@@ -70,20 +82,18 @@ public class GradientDescentLocalSearch implements LocalSearch {
                                           Task<NumberSolution<Double>, DoubleProblem> task,
                                           boolean logAncestry)
             throws StopCriterionException {
+        if (stalled.contains(solution)) return solution;
         NumberSolution<Double> current = solution;
         for (int step = 0; step < maxSteps; step++) {
             if (task.isStopCriterion()) break;
             ArrayList<Double> vars = new ArrayList<>(current.getVariables());
             ArrayList<Double> gradient = computeGradient(vars, current, task, logAncestry);
             if (gradient == null) break;
-            // Squared gradient norm: ||grad||^2  (used in Armijo condition)
-            double gradNormSq = 0.0;
-            for (double g : gradient) gradNormSq += g * g;
-            if (gradNormSq == 0.0) break; // already at a flat point, no descent direction
             double currentVal = current.getObjective(0);
             // Backtracking line search (Armijo condition)
             // Find the largest alpha in {initialStepSize, .../2, .../4, ...} such that:
-            //   f(x - alpha * grad) <= f(x) - C1 * alpha * ||grad||^2
+            //   f(x_new) <= f(x) - C1 * grad^T (x - x_new)
+            // x_new is clamped to the bounds, so only the actual displacement counts.
             double alpha = initialStepSize;
             NumberSolution<Double> candidate = null;
             boolean stepAccepted = false;
@@ -95,11 +105,17 @@ public class GradientDescentLocalSearch implements LocalSearch {
                 }
                 candidate = new NumberSolution<>(newVars);
                 task.problem.makeFeasible(candidate);
+                double predictedDecrease = 0.0;
+                for (int i = 0; i < vars.size(); i++) {
+                    predictedDecrease += gradient.get(i) * (vars.get(i) - candidate.getValue(i));
+                }
+                // Zero gradient, or every descent direction is blocked by a bound.
+                if (predictedDecrease == 0.0) break;
                 setParent(candidate, current, logAncestry);
                 if (task.isStopCriterion()) break;
                 task.eval(candidate);
                 // Armijo sufficient-decrease condition
-                if (candidate.getObjective(0) <= currentVal - C1 * alpha * gradNormSq) {
+                if (candidate.getObjective(0) <= currentVal - C1 * predictedDecrease) {
                     stepAccepted = true;
                     break;
                 }
@@ -108,6 +124,10 @@ public class GradientDescentLocalSearch implements LocalSearch {
             if (stepAccepted && candidate != null
                     && task.problem.isFirstBetter(candidate, current)) {
                 current = candidate;
+            } else {
+                // An interrupted line search (stop criterion) also ends here; the run is over then.
+                stalled.add(current);
+                break;
             }
         }
         return current;

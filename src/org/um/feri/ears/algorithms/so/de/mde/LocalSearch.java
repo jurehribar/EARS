@@ -26,4 +26,10 @@ public interface LocalSearch {
             throws StopCriterionException {
         return improve(solution, task);
     }
+
+    /**
+     * Clear any state remembered between improve() calls. Called at the start of each run.
+     */
+    default void reset() {
+    }
 }

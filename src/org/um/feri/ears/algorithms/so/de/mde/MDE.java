@@ -175,6 +175,7 @@ public class MDE extends NumberAlgorithm {
     @SuppressWarnings("unchecked")
     private void initPopulation() throws StopCriterionException {
         D = task.problem.getNumberOfDimensions();
+        if (localSearch != null) localSearch.reset();
         pold  = new NumberSolution[popSize];
         pnew  = new NumberSolution[popSize];
         for (int i = 0; i < popSize; i++) {
